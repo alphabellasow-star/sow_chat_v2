@@ -2,7 +2,7 @@ import type { Timestamp } from 'firebase/firestore';
 
 export type SupportedLang = 'fr' | 'en' | 'ar' | 'es' | 'pt';
 export type ThemeMode = 'light' | 'dark';
-export type MessageType = 'text' | 'voice' | 'image' | 'video' | 'file' | 'system';
+export type MessageType = 'text' | 'voice' | 'image' | 'video' | 'file' | 'sticker' | 'system';
 export type StatusVisibility = 'everyone' | 'contacts' | 'nobody';
 export type ReportTargetType = 'user' | 'message' | 'group' | 'content';
 export type ReportStatus = 'pending' | 'reviewed' | 'resolved' | 'dismissed';
@@ -75,6 +75,7 @@ export interface Conversation {
   groupId?: string;
   title?: string;
   photoUrl?: string;
+  adminOnlySend?: boolean;
   closed?: boolean;
   lastMessageText?: string;
   lastMessageType?: MessageType;

@@ -21,6 +21,7 @@ import {
   Pin,
   PinOff,
   Play,
+  Plus,
   Reply,
   Search,
   Send,
@@ -30,6 +31,7 @@ import {
   ShieldOff,
   Smile,
   SmilePlus,
+  Sparkles,
   Star,
   Trash2,
   UserPlus,
@@ -62,7 +64,9 @@ import {
   searchUsersDirectory,
   sendMessage,
   setGroupMemberRole,
+  setGroupSendPermission,
   setTypingState,
+  subscribeGroupDetails,
   subscribeMessages,
   subscribeTyping,
   subscribeUserPublic,
@@ -97,7 +101,18 @@ import {
   shouldAutoLoadMedia,
 } from '../utils/turboAndData';
 import { formatDuration, formatMessageTime, getSafeMediaUrl, validateAttachmentFile } from '../utils/validation';
+import {
+  ALL_STICKERS,
+  formatReplyPreview,
+  isEmojiOnlyText,
+  recordRecentEmoji,
+  resolveStickerFromMessage,
+  saveCustomSticker,
+  type SowSticker,
+} from '../data/emojisAndStickers';
 import { Avatar } from './Avatar';
+import { EmojiStickerPicker } from './EmojiStickerPicker';
+import { StickerGraphic } from './StickerGraphic';
 
 interface ChatViewProps {
   t: Translations;
@@ -117,18 +132,20 @@ interface ChatViewProps {
   onOpenMetaAiWithPrompt?: (prompt: string) => void;
 }
 
-const QUICK_EMOJIS = ['😊', '😂', '❤️', '🙏', '👍', '🔥', '🎉', '👏', '🤝', '🌍', '✨', '💯', '😮', '😢', '🙌', '📞'];
+const WAVE_BARS = [38, 66, 48, 86, 58, 94, 42, 74, 90, 52, 68, 84, 46, 78, 60, 92, 50, 72, 64, 40, 56, 36];
 
 const VoiceBubblePlayer: React.FC<{
   src: string;
   durationSec?: number;
   isOwn: boolean;
   onDownload?: () => void;
+  shouldIgnoreTap?: () => boolean;
 }> = ({
   src,
   durationSec = 0,
   isOwn,
   onDownload,
+  shouldIgnoreTap,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -137,7 +154,9 @@ const VoiceBubblePlayer: React.FC<{
   const [totalDur, setTotalDur] = useState(durationSec);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
 
-  const toggle = () => {
+  const toggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (shouldIgnoreTap?.()) return;
     const el = audioRef.current;
     if (!el) return;
     if (playing) {
@@ -149,7 +168,22 @@ const VoiceBubblePlayer: React.FC<{
     }
   };
 
-  const cycleSpeed = () => {
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (shouldIgnoreTap?.()) return;
+    const el = audioRef.current;
+    const dur = el?.duration || totalDur;
+    if (!el || !Number.isFinite(dur) || dur <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    el.currentTime = ratio * dur;
+    setCurrentTime(el.currentTime);
+    setProgress(ratio * 100);
+  };
+
+  const cycleSpeed = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (shouldIgnoreTap?.()) return;
     const next: 1 | 1.5 | 2 = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
     setPlaybackRate(next);
     if (audioRef.current) {
@@ -158,7 +192,7 @@ const VoiceBubblePlayer: React.FC<{
   };
 
   return (
-    <div className="flex items-center gap-2.5 min-w-[215px]">
+    <div className="flex items-center gap-3 min-w-[248px] sm:min-w-[300px] py-1">
       <audio
         ref={audioRef}
         src={src}
@@ -183,20 +217,43 @@ const VoiceBubblePlayer: React.FC<{
         type="button"
         onClick={toggle}
         aria-label={playing ? 'Pause' : 'Play'}
-        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-          isOwn ? 'bg-white/20 hover:bg-white/30 text-white' : 'bg-blue-900 text-white hover:bg-blue-800'
+        className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 shadow-sm ${
+          isOwn ? 'bg-white/25 hover:bg-white/35 text-white' : 'bg-blue-900 text-white hover:bg-blue-800'
         }`}
       >
-        {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+        {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
       </button>
       <div className="flex-1 min-w-0">
-        <div className={`h-1.5 rounded-full overflow-hidden ${isOwn ? 'bg-white/25' : 'bg-slate-200 dark:bg-slate-700'}`}>
-          <div
-            className={`h-full rounded-full transition-all ${isOwn ? 'bg-white' : 'bg-blue-900 dark:bg-violet-400'}`}
-            style={{ width: `${progress}%` }}
-          />
+        <div
+          onClick={handleSeek}
+          role="slider"
+          aria-label="Progression du message vocal"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progress)}
+          className="h-8 flex items-center gap-[3px] cursor-pointer"
+        >
+          {WAVE_BARS.map((heightPct, idx) => {
+            const barPct = ((idx + 1) / WAVE_BARS.length) * 100;
+            const active = barPct <= progress;
+            return (
+              <span
+                key={idx}
+                style={{ height: `${heightPct}%` }}
+                className={`flex-1 rounded-full transition-colors ${
+                  active
+                    ? isOwn
+                      ? 'bg-white'
+                      : 'bg-blue-900 dark:bg-violet-400'
+                    : isOwn
+                      ? 'bg-white/35'
+                      : 'bg-slate-300 dark:bg-slate-600'
+                }`}
+              />
+            );
+          })}
         </div>
-        <div className={`flex justify-between text-[11px] font-mono tabular-nums mt-1 ${isOwn ? 'text-blue-100' : 'text-slate-500'}`}>
+        <div className={`flex justify-between text-xs font-mono tabular-nums font-medium mt-0.5 ${isOwn ? 'text-blue-100' : 'text-slate-600 dark:text-slate-300'}`}>
           <span>{formatDuration(currentTime)}</span>
           <span>{formatDuration(totalDur)}</span>
         </div>
@@ -205,9 +262,9 @@ const VoiceBubblePlayer: React.FC<{
         type="button"
         onClick={cycleSpeed}
         aria-label="Vitesse de lecture"
-        className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold tabular-nums shrink-0 transition-colors ${
+        className={`px-2 py-1 rounded-lg text-[11px] font-mono font-bold tabular-nums shrink-0 min-h-[30px] transition-colors ${
           isOwn
-            ? 'bg-white/15 hover:bg-white/25 text-white'
+            ? 'bg-white/20 hover:bg-white/30 text-white'
             : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200'
         }`}
       >
@@ -216,14 +273,18 @@ const VoiceBubblePlayer: React.FC<{
       {onDownload && (
         <button
           type="button"
-          onClick={onDownload}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (shouldIgnoreTap?.()) return;
+            onDownload();
+          }}
           aria-label="Télécharger le message vocal"
           title="Télécharger"
-          className={`p-1.5 rounded-full transition-colors shrink-0 ${
-            isOwn ? 'hover:bg-white/20 text-white/80' : 'hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500'
+          className={`p-2 rounded-full transition-colors shrink-0 ${
+            isOwn ? 'hover:bg-white/20 text-white/90' : 'hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
           }`}
         >
-          <Download className="w-3.5 h-3.5" />
+          <Download className="w-4 h-4" />
         </button>
       )}
     </div>
@@ -309,6 +370,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   );
   const [showStarredOnly, setShowStarredOnly] = useState(false);
   const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
+  const [fullReactionPickerMsgId, setFullReactionPickerMsgId] = useState<string | null>(null);
+  const [showSheetEmojiPicker, setShowSheetEmojiPicker] = useState(false);
   const [mentionMatch, setMentionMatch] = useState<MentionQueryMatch | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; name: string } | null>(null);
@@ -316,9 +379,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [turboSettings, setTurboSettings] = useState(() => loadTurboSettings(currentUser.uid));
   const [networkProfile, setNetworkProfile] = useState(() => detectNetworkProfile());
   const [loadedMediaIds, setLoadedMediaIds] = useState<Record<string, boolean>>({});
+  const [swipingMsg, setSwipingMsg] = useState<{ id: string; dx: number } | null>(null);
   const msgLongPressTimerRef = useRef<number | null>(null);
   const msgPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const msgLongPressedRef = useRef(false);
+  const msgSwipedRef = useRef(false);
+  const swipeDragRef = useRef<{
+    msg: ChatMessage;
+    startX: number;
+    startY: number;
+    dx: number;
+    mode: 'pending' | 'swipe' | 'scroll';
+  } | null>(null);
 
   const [pendingOfflineCount, setPendingOfflineCount] = useState(
     () => listPendingMessages(currentUser.uid).filter((m) => m.conversationId === conversation.id).length
@@ -339,35 +411,105 @@ export const ChatView: React.FC<ChatViewProps> = ({
     } catch {
       // ignore selection clearing errors
     }
+    try {
+      navigator.vibrate?.(18);
+    } catch {
+      // ignore
+    }
     setReactionPickerMsgId(null);
+    setFullReactionPickerMsgId(null);
+    setShowSheetEmojiPicker(false);
     setActionMsg(msg);
   };
 
   const handleMsgPointerDown = (msg: ChatMessage, e: React.PointerEvent) => {
     if (msg.deleted || msg.type === 'system') return;
+    if (e.button === 2) return;
     msgLongPressedRef.current = false;
+    msgSwipedRef.current = false;
     clearMsgLongPress();
     msgPressOriginRef.current = { x: e.clientX, y: e.clientY };
+    swipeDragRef.current = {
+      msg,
+      startX: e.clientX,
+      startY: e.clientY,
+      dx: 0,
+      mode: 'pending',
+    };
     msgLongPressTimerRef.current = window.setTimeout(() => {
       msgLongPressedRef.current = true;
+      swipeDragRef.current = null;
+      setSwipingMsg(null);
       openMsgActionMenu(msg);
     }, 430);
   };
 
   const handleMsgPointerMove = (e: React.PointerEvent) => {
-    if (!msgPressOriginRef.current) return;
-    const dx = Math.abs(e.clientX - msgPressOriginRef.current.x);
-    const dy = Math.abs(e.clientY - msgPressOriginRef.current.y);
-    if (dx > 10 || dy > 10) clearMsgLongPress();
+    const origin = msgPressOriginRef.current;
+    if (origin) {
+      const movedX = Math.abs(e.clientX - origin.x);
+      const movedY = Math.abs(e.clientY - origin.y);
+      if (movedX > 8 || movedY > 8) {
+        clearMsgLongPress();
+      }
+    }
+
+    const drag = swipeDragRef.current;
+    if (!drag || drag.mode === 'scroll') return;
+
+    const rawDx = e.clientX - drag.startX;
+    const rawDy = e.clientY - drag.startY;
+
+    if (drag.mode === 'pending') {
+      if (Math.abs(rawDy) > 10 && Math.abs(rawDy) >= Math.abs(rawDx)) {
+        drag.mode = 'scroll';
+        return;
+      }
+      if (rawDx > 12 && rawDx > Math.abs(rawDy) * 1.25) {
+        drag.mode = 'swipe';
+      } else {
+        return;
+      }
+    }
+
+    if (drag.mode === 'swipe') {
+      const clampedDx = Math.min(72, Math.max(0, rawDx));
+      drag.dx = clampedDx;
+      setSwipingMsg({ id: drag.msg.id, dx: clampedDx });
+    }
+  };
+
+  const handleMsgPointerEnd = () => {
+    clearMsgLongPress();
+    const drag = swipeDragRef.current;
+    swipeDragRef.current = null;
+    if (drag && drag.mode === 'swipe' && drag.dx >= 46) {
+      msgSwipedRef.current = true;
+      window.setTimeout(() => {
+        msgSwipedRef.current = false;
+      }, 220);
+      try {
+        navigator.vibrate?.(14);
+      } catch {
+        // ignore
+      }
+      setReplyTo(drag.msg);
+      setEditingMsg(null);
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    }
+    setSwipingMsg(null);
   };
 
   useEffect(() => {
     setStarredIds(loadStarredMessageIds(currentUser.uid, conversation.id));
     setShowStarredOnly(false);
     setReactionPickerMsgId(null);
+    setFullReactionPickerMsgId(null);
+    setShowSheetEmojiPicker(false);
     setMentionMatch(null);
     setZoomPhoto(null);
     setActionMsg(null);
+    setSwipingMsg(null);
     setTurboSettings(loadTurboSettings(currentUser.uid));
   }, [conversation.id, currentUser.uid]);
 
@@ -440,7 +582,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const myMemberRole = groupMembers.find((m) => m.uid === currentUser.uid)?.role;
   const isCurrentGroupAdmin = myMemberRole === 'admin';
   const isGroupClosed = isGroup && (Boolean(groupDoc?.closed) || Boolean(conversation.closed));
-  const cannotSendBecauseAdminOnly = isGroup && Boolean(groupDoc?.adminOnlySend) && !isCurrentGroupAdmin;
+  const effectiveAdminOnlySend = isGroup && (groupDoc ? Boolean(groupDoc.adminOnlySend) : Boolean(conversation.adminOnlySend));
+  const cannotSendBecauseAdminOnly = isGroup && effectiveAdminOnlySend && !isCurrentGroupAdmin;
 
   const chatParticipants = useMemo(() => {
     const map = new Map<string, UserPublic>();
@@ -545,6 +688,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     if (isGroup && conversation.groupId) {
+      const unsubGroup = subscribeGroupDetails(conversation.groupId, (liveGroup) => {
+        if (liveGroup) {
+          setGroupDoc(liveGroup);
+        }
+      });
       void getGroupDetails(conversation.groupId).then(({ group, members }) => {
         setGroupDoc(group);
         setGroupMembers(members);
@@ -553,6 +701,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           setEditGroupDesc(group.description || '');
         }
       });
+      return () => unsubGroup();
     } else {
       setGroupDoc(null);
       setGroupMembers([]);
@@ -687,7 +836,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           });
         }
         const msgReply = replyTo
-          ? { id: replyTo.id, text: replyTo.text || replyTo.type, sender: replyTo.senderName }
+          ? { id: replyTo.id, text: formatReplyPreview(replyTo), sender: replyTo.senderName }
           : undefined;
         const mentionedUids = findMentionedUsers(trimmed, chatParticipants).map((u) => u.uid);
 
@@ -751,6 +900,33 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   };
 
+  const handleSendSticker = async (sticker: SowSticker) => {
+    if (sending || isBlocked || cannotSendBecauseAdminOnly || isGroupClosed) return;
+    setSending(true);
+    setShowEmoji(false);
+    const msgReply = replyTo
+      ? { id: replyTo.id, text: formatReplyPreview(replyTo), sender: replyTo.senderName }
+      : undefined;
+    try {
+      await sendMessage({
+        conversationId: conversation.id,
+        senderId: currentUser.uid,
+        senderName: currentUser.fullName,
+        type: 'sticker',
+        text: sticker.label,
+        mediaName: sticker.id,
+        replyTo: msgReply,
+        recipientIds: conversation.participantIds,
+      });
+      recordDataUsage('messages', 220);
+      setReplyTo(null);
+    } catch {
+      setFileError('Impossible d’envoyer ce sticker.');
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -795,18 +971,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
           onProgress: (pct) => setUploadPct(pct),
         });
       }
+      const msgReply = replyTo
+        ? { id: replyTo.id, text: formatReplyPreview(replyTo), sender: replyTo.senderName }
+        : undefined;
       await sendMessage({
         conversationId: conversation.id,
         senderId: currentUser.uid,
         senderName: currentUser.fullName,
         type: check.category === 'image' ? 'image' : check.category === 'video' ? 'video' : 'file',
         text: check.category === 'file' ? file.name : '',
+        replyTo: msgReply,
         mediaUrl,
         mediaName: file.name,
         mediaMime: file.type,
         mediaSize: file.size,
         recipientIds: conversation.participantIds,
       });
+      setReplyTo(null);
       recordDataUsage(
         check.category === 'image' ? 'images' : check.category === 'video' ? 'videos' : 'documents',
         sentBytes
@@ -877,12 +1058,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
               if (blob.size > 300 * 1024) setUploadPct(pct);
             },
           });
+          const msgReply = replyTo
+            ? { id: replyTo.id, text: formatReplyPreview(replyTo), sender: replyTo.senderName }
+            : undefined;
           await sendMessage({
             conversationId: conversation.id,
             senderId: currentUser.uid,
             senderName: currentUser.fullName,
             type: 'voice',
             text: '',
+            replyTo: msgReply,
             mediaUrl,
             mediaName: `voice.${ext}`,
             mediaMime: resolvedMime,
@@ -890,6 +1075,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             durationSec: duration,
             recipientIds: conversation.participantIds,
           });
+          setReplyTo(null);
           recordDataUsage('messages', blob.size);
         } catch {
           setFileError('Impossible d’envoyer ce message vocal. Réessayez.');
@@ -965,12 +1151,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setGroupDoc(refreshed.group);
   };
 
-  const handleToggleAdminOnly = async () => {
-    if (!groupDoc) return;
-    await updateGroupInfo(groupDoc.id, conversation.id, {
-      adminOnlySend: !groupDoc.adminOnlySend,
-    });
-    setGroupDoc({ ...groupDoc, adminOnlySend: !groupDoc.adminOnlySend });
+  const handleSetAdminOnlySend = async (nextAdminOnly: boolean) => {
+    if (!groupDoc || groupDoc.adminOnlySend === nextAdminOnly) return;
+    await setGroupSendPermission(
+      groupDoc.id,
+      conversation.id,
+      nextAdminOnly,
+      currentUser.uid,
+      currentUser.fullName
+    );
+    setGroupDoc({ ...groupDoc, adminOnlySend: nextAdminOnly });
   };
 
   const handleGroupPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1012,7 +1202,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <div className="min-w-0 flex-1">
                 <h2 className="font-semibold text-sm text-slate-900 dark:text-white flex items-center gap-1.5 min-w-0">
                   <span className="truncate">{displayName}</span>
-                  {isGroupClosed && <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+                  {isGroupClosed ? (
+                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  ) : effectiveAdminOnlySend ? (
+                    <Shield className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                  ) : null}
                 </h2>
                 <p
                   className={`text-xs truncate flex items-center gap-1.5 ${
@@ -1028,6 +1222,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   ) : isGroup ? (
                     isGroupClosed ? (
                       'Groupe fermé'
+                    ) : effectiveAdminOnlySend ? (
+                      `Admins uniquement · ${groupMembers.length || conversation.participantIds.length} ${t.members.toLowerCase()}`
                     ) : (
                       `${groupMembers.length || conversation.participantIds.length} ${t.members.toLowerCase()}`
                     )
@@ -1192,13 +1388,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 ([, uids]) => Array.isArray(uids) && uids.length > 0
               );
 
+              const isSwipingThis = swipingMsg?.id === msg.id;
+              const swipeDx = isSwipingThis ? swipingMsg.dx : 0;
+              const isStickerMsg = msg.type === 'sticker' && !msg.deleted;
+              const resolvedSticker = isStickerMsg ? resolveStickerFromMessage(msg) || ALL_STICKERS[0] : null;
+              const isJumboEmoji = !msg.deleted && msg.type === 'text' && !safeMedia && isEmojiOnlyText(msg.text);
+
               return (
                 <div
                   key={msg.id}
                   ref={(el) => {
                     msgRefs.current[msg.id] = el;
                   }}
-                  className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'} group rounded-2xl transition-colors ${
+                  className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'} group rounded-2xl transition-colors relative ${
                     highlightedMsgId === msg.id ? 'bg-violet-500/15 ring-2 ring-violet-400/60 p-1 -m-1' : ''
                   }`}
                 >
@@ -1218,40 +1420,82 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       {msg.senderName}
                     </span>
                   )}
-                  <div
-                    onPointerDown={(e) => handleMsgPointerDown(msg, e)}
-                    onPointerMove={handleMsgPointerMove}
-                    onPointerUp={clearMsgLongPress}
-                    onPointerCancel={clearMsgLongPress}
-                    onContextMenu={(e) => {
-                      if (msg.deleted) return;
-                      e.preventDefault();
-                      clearMsgLongPress();
-                      openMsgActionMenu(msg);
-                    }}
-                    className={`max-w-[82%] sm:max-w-[68%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed relative shadow-sm sow-no-callout touch-pan-y ${
-                      msg.deleted
-                        ? 'bg-slate-200/70 dark:bg-slate-800/60 text-slate-500 italic'
-                        : isOwn
-                          ? 'bg-gradient-to-br from-blue-800 to-violet-700 text-white rounded-br-md'
-                          : 'bg-white/95 dark:bg-slate-800/95 text-slate-900 dark:text-slate-100 border border-indigo-200/60 dark:border-slate-700/70 rounded-bl-md'
-                    }`}
-                  >
+                  <div className={`relative flex items-center w-full ${isOwn ? 'justify-end' : 'justify-start'}`}>
+                    {/* Swipe-right reply indicator */}
+                    {isSwipingThis && swipeDx > 6 && (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          opacity: Math.min(1, swipeDx / 42),
+                          transform: `scale(${Math.min(1.08, 0.72 + (swipeDx / 46) * 0.32)})`,
+                        }}
+                        className={`absolute left-1 z-10 w-8 h-8 rounded-full flex items-center justify-center shadow-md pointer-events-none ${
+                          swipeDx >= 46
+                            ? 'bg-blue-800 text-white'
+                            : 'bg-white/95 dark:bg-slate-800 text-blue-700 dark:text-violet-300 border border-indigo-200 dark:border-slate-700'
+                        }`}
+                      >
+                        <Reply className="w-4 h-4" />
+                      </div>
+                    )}
+                    <div
+                      onPointerDown={(e) => handleMsgPointerDown(msg, e)}
+                      onPointerMove={handleMsgPointerMove}
+                      onPointerUp={handleMsgPointerEnd}
+                      onPointerCancel={handleMsgPointerEnd}
+                      onContextMenu={(e) => {
+                        if (msg.deleted) return;
+                        e.preventDefault();
+                        clearMsgLongPress();
+                        openMsgActionMenu(msg);
+                      }}
+                      style={{
+                        transform: isSwipingThis ? `translateX(${swipeDx}px)` : 'translateX(0px)',
+                        transition: isSwipingThis ? 'none' : 'transform 180ms ease-out',
+                      }}
+                      className={`max-w-[88%] sm:max-w-[74%] relative sow-no-callout touch-pan-y ${
+                        msg.deleted
+                          ? 'rounded-3xl px-4.5 py-3 text-[15px] leading-relaxed shadow-sm bg-slate-200/70 dark:bg-slate-800/60 text-slate-500 italic'
+                          : isStickerMsg
+                            ? 'rounded-3xl p-2 bg-transparent'
+                            : isOwn
+                              ? 'rounded-3xl px-4.5 py-3 text-[15.5px] sm:text-base leading-relaxed shadow-sm bg-gradient-to-br from-blue-800 to-violet-700 text-white rounded-br-md'
+                              : 'rounded-3xl px-4.5 py-3 text-[15.5px] sm:text-base leading-relaxed shadow-sm bg-white/95 dark:bg-slate-800/95 text-slate-900 dark:text-slate-100 border border-indigo-200/60 dark:border-slate-700/70 rounded-bl-md'
+                      }`}
+                    >
                     {msg.forwardedFrom && !msg.deleted && (
-                      <p className={`text-[11px] mb-1 italic ${isOwn ? 'text-blue-200' : 'text-slate-400'}`}>
+                      <p className={`text-[11px] mb-1 italic ${isOwn && !isStickerMsg ? 'text-blue-200' : 'text-slate-400'}`}>
                         {t.forward} · {msg.forwardedFrom}
                       </p>
                     )}
 
                     {msg.replyToText && !msg.deleted && (
-                      <div className={`mb-2 px-2.5 py-1.5 rounded-lg text-xs ${isOwn ? 'bg-white/15 text-blue-50' : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300'}`}>
-                        <p className="font-semibold text-[11px]">{msg.replyToSender}</p>
-                        <p className="truncate">{msg.replyToText}</p>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (msgLongPressedRef.current || msgSwipedRef.current) return;
+                          if (msg.replyToId) jumpToMessage(msg.replyToId);
+                        }}
+                        className={`mb-2 w-full text-start pl-2.5 pr-3 py-1.5 rounded-xl border-l-4 text-xs transition-opacity hover:opacity-95 ${
+                          isOwn && !isStickerMsg
+                            ? 'bg-white/15 border-cyan-300 text-blue-50'
+                            : 'bg-indigo-50/90 dark:bg-slate-700/70 border-violet-500 text-slate-700 dark:text-slate-200 shadow-xs'
+                        }`}
+                      >
+                        <p className={`font-bold text-[11px] truncate ${isOwn && !isStickerMsg ? 'text-cyan-200' : 'text-blue-900 dark:text-violet-300'}`}>
+                          {msg.replyToSender}
+                        </p>
+                        <p className="truncate opacity-90">{msg.replyToText}</p>
+                      </button>
                     )}
 
                     {msg.deleted ? (
                       <span>{t.deletedMessage}</span>
+                    ) : isStickerMsg && resolvedSticker ? (
+                      <div className="flex flex-col items-center">
+                        <StickerGraphic sticker={resolvedSticker} size="lg" />
+                      </div>
                     ) : (
                       <>
                         {msg.type === 'image' && safeMedia && (() => {
@@ -1383,6 +1627,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             src={safeMedia}
                             durationSec={msg.durationSec}
                             isOwn={isOwn}
+                            shouldIgnoreTap={() => msgLongPressedRef.current || msgSwipedRef.current}
                             onDownload={() => handleDownloadMedia(safeMedia, msg.mediaName || 'vocal-sowchat.webm')}
                           />
                         )}
@@ -1411,7 +1656,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           </div>
                         )}
                         {msg.text && (
-                          <p className="whitespace-pre-wrap break-words">
+                          <p
+                            className={`whitespace-pre-wrap break-words ${
+                              isJumboEmoji ? 'text-4xl sm:text-5xl leading-tight py-1 select-none' : ''
+                            }`}
+                          >
                             {splitTextByMentions(msg.text, [...chatParticipants, currentUser]).map((seg, i) =>
                               seg.isMention ? (
                                 <span
@@ -1474,7 +1723,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </>
                     )}
 
-                    <div className={`flex items-center justify-end gap-1.5 mt-1 text-[10px] font-mono tabular-nums ${isOwn ? 'text-blue-200' : 'text-slate-400'}`}>
+                    <div
+                      className={`flex items-center justify-end gap-1.5 mt-1.5 text-[11px] font-mono tabular-nums ${
+                        isStickerMsg
+                          ? 'px-2 py-0.5 rounded-full bg-white/85 dark:bg-slate-900/80 text-slate-600 dark:text-slate-300 shadow-xs'
+                          : isOwn
+                            ? 'text-blue-200'
+                            : 'text-slate-400'
+                      }`}
+                    >
                       {isPinned && <Pin className="w-2.5 h-2.5 text-violet-300" aria-label="Épinglé" />}
                       {isStarred && <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" aria-label="Important" />}
                       {msg.edited && !msg.deleted && <span>{t.edited}</span>}
@@ -1483,18 +1740,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         const readStatus = getMessageReadStatus(msg, currentUser.uid, lang);
                         if (!readStatus.applicable) return null;
                         return readStatus.isRead ? (
-                          <span className="inline-flex items-center gap-0.5 text-cyan-300 font-sans font-semibold">
+                          <span className={`inline-flex items-center gap-0.5 font-sans font-semibold ${isStickerMsg ? 'text-blue-700 dark:text-cyan-300' : 'text-cyan-300'}`}>
                             <CheckCheck className="w-3.5 h-3.5" aria-label={readStatus.label} />
                             <span>{readStatus.label}</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-0.5 text-blue-200/85 font-sans">
+                          <span className={`inline-flex items-center gap-0.5 font-sans ${isStickerMsg ? 'text-slate-500 dark:text-slate-400' : 'text-blue-200/85'}`}>
                             <Check className="w-3.5 h-3.5" aria-label={readStatus.label} />
                             <span>{readStatus.label}</span>
                           </span>
                         );
                       })()}
                     </div>
+                  </div>
                   </div>
 
                   {/* Emoji reaction counts */}
@@ -1515,7 +1773,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 msg.reactions
                               )
                             }
-                            className={`px-2 py-0.5 rounded-full text-xs inline-flex items-center gap-1 border transition-colors ${
+                            className={`px-2 py-0.5 rounded-full text-sm inline-flex items-center gap-1 border transition-colors ${
                               reacted
                                 ? 'bg-indigo-100 dark:bg-violet-900/60 border-violet-400 text-blue-900 dark:text-violet-200 font-semibold'
                                 : 'bg-white/90 dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
@@ -1529,15 +1787,50 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </div>
                   )}
 
-                  {/* Quick emoji reaction picker */}
+                  {/* Quick emoji reaction picker + expand "+" for any emoji */}
                   {!msg.deleted && reactionPickerMsgId === msg.id && (
-                    <div className="mt-1 px-2 py-1 rounded-full bg-white dark:bg-slate-800 border border-indigo-200 dark:border-slate-700 shadow-lg flex items-center gap-1 z-10 animate-sow-in">
-                      {REACTION_EMOJIS.map((emoji) => (
+                    <div className="mt-1.5 flex flex-col gap-1.5 z-20 max-w-xs w-full">
+                      <div className="px-2 py-1 rounded-full bg-white dark:bg-slate-800 border border-indigo-200 dark:border-slate-700 shadow-lg inline-flex items-center gap-1 w-fit animate-sow-in">
+                        {REACTION_EMOJIS.map((emoji) => (
+                          <button
+                            key={`${msg.id}-pick-${emoji}`}
+                            type="button"
+                            onClick={() => {
+                              setReactionPickerMsgId(null);
+                              setFullReactionPickerMsgId(null);
+                              recordRecentEmoji(currentUser.uid, emoji);
+                              void toggleMessageReaction(
+                                conversation.id,
+                                msg.id,
+                                emoji,
+                                currentUser.uid,
+                                msg.reactions
+                              );
+                            }}
+                            className="w-8 h-8 rounded-full hover:bg-indigo-50 dark:hover:bg-slate-700 text-lg flex items-center justify-center transition-transform hover:scale-110"
+                          >
+                            {emoji}
+                          </button>
+                        ))}
                         <button
-                          key={`${msg.id}-pick-${emoji}`}
                           type="button"
-                          onClick={() => {
+                          aria-label="Choisir un autre emoji"
+                          onClick={() =>
+                            setFullReactionPickerMsgId((prev) => (prev === msg.id ? null : msg.id))
+                          }
+                          className="w-8 h-8 rounded-full bg-indigo-50 dark:bg-slate-700 text-blue-800 dark:text-violet-300 flex items-center justify-center hover:bg-indigo-100"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
+                      {fullReactionPickerMsgId === msg.id && (
+                        <EmojiStickerPicker
+                          uid={currentUser.uid}
+                          mode="reaction"
+                          onSelectEmoji={(emoji) => {
+                            recordRecentEmoji(currentUser.uid, emoji);
                             setReactionPickerMsgId(null);
+                            setFullReactionPickerMsgId(null);
                             void toggleMessageReaction(
                               conversation.id,
                               msg.id,
@@ -1546,11 +1839,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               msg.reactions
                             );
                           }}
-                          className="w-7 h-7 rounded-full hover:bg-indigo-50 dark:hover:bg-slate-700 text-base flex items-center justify-center transition-transform hover:scale-110"
-                        >
-                          {emoji}
-                        </button>
-                      ))}
+                          onClose={() => {
+                            setFullReactionPickerMsgId(null);
+                            setReactionPickerMsgId(null);
+                          }}
+                        />
+                      )}
                     </div>
                   )}
 
@@ -1683,13 +1977,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </p>
           )}
           {(replyTo || editingMsg) && (
-            <div className="mb-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-between gap-2 text-xs">
+            <div className="mb-2 px-3 py-2 rounded-xl bg-indigo-50/90 dark:bg-slate-800 border-l-4 border-violet-600 flex items-center justify-between gap-2 text-xs">
               <div className="min-w-0">
-                <p className="font-semibold text-blue-900 dark:text-violet-400">
-                  {editingMsg ? t.edit : `${t.reply} · ${replyTo?.senderName}`}
+                <p className="font-bold text-blue-900 dark:text-violet-300">
+                  {editingMsg ? t.edit : `En réponse à ${replyTo?.senderName}`}
                 </p>
                 <p className="text-slate-600 dark:text-slate-300 truncate">
-                  {editingMsg ? editingMsg.text : replyTo?.text || replyTo?.type}
+                  {editingMsg ? editingMsg.text : replyTo ? formatReplyPreview(replyTo) : ''}
                 </p>
               </div>
               <button
@@ -1698,26 +1992,41 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 onClick={() => {
                   setReplyTo(null);
                   setEditingMsg(null);
-                  setText('');
+                  if (editingMsg) setText('');
                 }}
+                className="p-1 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-700 shrink-0"
               >
-                <X className="w-4 h-4 text-slate-400" />
+                <X className="w-4 h-4 text-slate-500" />
               </button>
             </div>
           )}
 
           {showEmoji && (
-            <div className="mb-2 p-2 rounded-xl bg-slate-100 dark:bg-slate-800 flex flex-wrap gap-1.5">
-              {QUICK_EMOJIS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => handleInputChange(text + emoji)}
-                  className="text-lg w-9 h-9 rounded-lg hover:bg-white dark:hover:bg-slate-700 transition-colors"
-                >
-                  {emoji}
-                </button>
-              ))}
+            <EmojiStickerPicker
+              uid={currentUser.uid}
+              mode="composer"
+              onSelectEmoji={(emoji) => {
+                recordRecentEmoji(currentUser.uid, emoji);
+                handleInputChange(text + emoji);
+              }}
+              onSelectSticker={(stk) => void handleSendSticker(stk)}
+              onClose={() => setShowEmoji(false)}
+            />
+          )}
+
+          {isGroup && effectiveAdminOnlySend && isCurrentGroupAdmin && !isGroupClosed && (
+            <div className="mb-2 px-3 py-1.5 rounded-xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800/70 flex items-center justify-between gap-2 text-[11px] text-violet-900 dark:text-violet-200">
+              <span className="inline-flex items-center gap-1.5 truncate font-medium">
+                <Shield className="w-3.5 h-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
+                <span>Envoi réservé aux admins uniquement</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleSetAdminOnlySend(false)}
+                className="font-bold underline shrink-0 hover:opacity-80"
+              >
+                Autoriser tous
+              </button>
             </div>
           )}
 
@@ -1727,9 +2036,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <span>{t.groupClosedBanner}</span>
             </div>
           ) : cannotSendBecauseAdminOnly ? (
-            <p className="text-xs text-center text-slate-500 dark:text-slate-400 py-2">
-              {t.adminOnlyBanner}
-            </p>
+            <div className="py-2.5 px-3 rounded-xl bg-violet-50/90 dark:bg-violet-950/40 border border-violet-200/80 dark:border-violet-800/60 text-xs text-center text-violet-950 dark:text-violet-200 flex items-center justify-center gap-2 font-medium">
+              <Shield className="w-4 h-4 shrink-0 text-violet-600 dark:text-violet-300" />
+              <span>{t.adminOnlyBanner}</span>
+            </div>
           ) : isBlocked ? (
             <p className="text-xs text-center text-slate-500 dark:text-slate-400 py-2">
               Utilisateur bloqué — débloquez ce contact dans les paramètres pour écrire.
@@ -1794,9 +2104,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
               />
               <button
                 type="button"
-                aria-label="Emoji"
+                aria-label="Émojis et stickers"
+                title="Émojis et stickers"
                 onClick={() => setShowEmoji((v) => !v)}
-                className="p-2.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 min-h-[42px] min-w-[42px] flex items-center justify-center"
+                className={`p-2.5 rounded-xl min-h-[44px] min-w-[44px] flex items-center justify-center transition-colors ${
+                  showEmoji
+                    ? 'bg-violet-100 dark:bg-violet-900/50 text-violet-700 dark:text-violet-300'
+                    : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
               >
                 <Smile className="w-5 h-5" />
               </button>
@@ -1808,14 +2123,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
               >
                 <Paperclip className="w-5 h-5" />
               </button>
-              <input
-                ref={inputRef}
-                type="text"
+              <textarea
+                ref={inputRef as unknown as React.RefObject<HTMLTextAreaElement>}
+                rows={1}
                 value={text}
-                onChange={(e) => handleInputChange(e.target.value, e.target.selectionStart ?? undefined)}
+                onChange={(e) => {
+                  const target = e.currentTarget;
+                  target.style.height = 'auto';
+                  target.style.height = `${Math.min(120, Math.max(38, target.scrollHeight))}px`;
+                  handleInputChange(target.value, target.selectionStart ?? undefined);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
                 placeholder={t.typeMessage}
                 aria-label={t.typeMessage}
-                className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900/25 dark:focus:ring-violet-500/35"
+                className="flex-1 min-w-0 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm sm:text-base text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900/25 dark:focus:ring-violet-500/35 resize-none overflow-y-auto leading-relaxed max-h-32"
               />
               {text.trim().length > 0 ? (
                 <button
@@ -1971,15 +2297,69 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
 
           {isCurrentGroupAdmin && !isGroupClosed && (
-            <label className="flex items-center justify-between gap-3 py-3 border-y border-indigo-200/70 dark:border-slate-800 text-xs cursor-pointer mb-4">
-              <span className="font-medium text-slate-700 dark:text-slate-300">{t.adminOnlySend}</span>
-              <input
-                type="checkbox"
-                checked={groupDoc.adminOnlySend}
-                onChange={() => void handleToggleAdminOnly()}
-                className="w-4 h-4 accent-blue-800"
-              />
-            </label>
+            <div className="py-3 border-y border-indigo-200/70 dark:border-slate-800 mb-4 space-y-2.5">
+              <div>
+                <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                  <span>Paramètres d’envoi du groupe</span>
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Choisissez qui peut envoyer des messages, vocaux et stickers.
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleSetAdminOnlySend(false)}
+                  className={`w-full p-2.5 rounded-xl border text-start transition-colors flex items-start gap-2.5 ${
+                    !groupDoc.adminOnlySend
+                      ? 'bg-blue-50/90 dark:bg-blue-950/40 border-blue-700/60 dark:border-blue-500/60'
+                      : 'bg-white/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                      !groupDoc.adminOnlySend ? 'border-blue-700 dark:border-blue-400' : 'border-slate-400'
+                    }`}
+                  >
+                    {!groupDoc.adminOnlySend && <span className="w-2 h-2 rounded-full bg-blue-700 dark:bg-blue-400" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Tout le monde (groupe ouvert)
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Tous les membres peuvent écrire et réagir.
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSetAdminOnlySend(true)}
+                  className={`w-full p-2.5 rounded-xl border text-start transition-colors flex items-start gap-2.5 ${
+                    groupDoc.adminOnlySend
+                      ? 'bg-violet-50/90 dark:bg-violet-950/50 border-violet-600/70 dark:border-violet-500/70'
+                      : 'bg-white/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                      groupDoc.adminOnlySend ? 'border-violet-700 dark:border-violet-400' : 'border-slate-400'
+                    }`}
+                  >
+                    {groupDoc.adminOnlySend && <span className="w-2 h-2 rounded-full bg-violet-700 dark:bg-violet-400" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Administrateurs uniquement
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Ferme l’envoi aux membres ; seuls les admins écrivent.
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </div>
           )}
 
           <div className="mb-4">
@@ -2094,7 +2474,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        await closeGroup(groupDoc.id, conversation.id, currentUser.fullName);
+                        await closeGroup(groupDoc.id, conversation.id, currentUser.fullName, currentUser.uid);
                         setGroupDoc({ ...groupDoc, closed: true });
                         setConfirmCloseGroup(false);
                       }}
@@ -2180,12 +2560,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     {actionMsg.senderName}
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {actionMsg.text || actionMsg.mediaName || actionMsg.type}
+                    {formatReplyPreview(actionMsg)}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActionMsg(null)}
+                  onClick={() => {
+                    setActionMsg(null);
+                    setShowSheetEmojiPicker(false);
+                  }}
                   aria-label={t.close}
                   className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 shrink-0"
                 >
@@ -2201,7 +2584,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       key={`sheet-react-${emoji}`}
                       type="button"
                       onClick={() => {
+                        recordRecentEmoji(currentUser.uid, emoji);
                         setActionMsg(null);
+                        setShowSheetEmojiPicker(false);
                         void toggleMessageReaction(
                           conversation.id,
                           actionMsg.id,
@@ -2210,7 +2595,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           actionMsg.reactions
                         );
                       }}
-                      className={`w-9 h-9 rounded-full text-lg flex items-center justify-center transition-transform hover:scale-110 ${
+                      className={`w-10 h-10 rounded-full text-xl flex items-center justify-center transition-transform hover:scale-110 ${
                         active ? 'bg-indigo-100 dark:bg-violet-900/60 ring-1 ring-violet-400' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
@@ -2218,7 +2603,41 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  aria-label="Plus d'émojis"
+                  title="Plus d'émojis"
+                  onClick={() => setShowSheetEmojiPicker((v) => !v)}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
+                    showSheetEmojiPicker
+                      ? 'bg-violet-700 text-white'
+                      : 'bg-indigo-50 dark:bg-slate-800 text-blue-800 dark:text-violet-300 hover:bg-indigo-100'
+                  }`}
+                >
+                  <Plus className="w-5 h-5" />
+                </button>
               </div>
+
+              {showSheetEmojiPicker && (
+                <EmojiStickerPicker
+                  uid={currentUser.uid}
+                  mode="reaction"
+                  onSelectEmoji={(emoji) => {
+                    recordRecentEmoji(currentUser.uid, emoji);
+                    const target = actionMsg;
+                    setActionMsg(null);
+                    setShowSheetEmojiPicker(false);
+                    void toggleMessageReaction(
+                      conversation.id,
+                      target.id,
+                      emoji,
+                      currentUser.uid,
+                      target.reactions
+                    );
+                  }}
+                  onClose={() => setShowSheetEmojiPicker(false)}
+                />
+              )}
 
               <button
                 type="button"
@@ -2244,6 +2663,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <Forward className="w-4 h-4 text-blue-700 dark:text-violet-400" />
                 <span>{t.forward}</span>
               </button>
+
+              {actionMsg.type === 'sticker' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const stk = resolveStickerFromMessage(actionMsg);
+                    if (stk) {
+                      saveCustomSticker(currentUser.uid, stk);
+                      setFileError('Sticker ajouté à vos stickers !');
+                      window.setTimeout(() => setFileError(''), 3000);
+                    }
+                    setActionMsg(null);
+                  }}
+                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+                >
+                  <Sparkles className="w-4 h-4 text-violet-600 dark:text-violet-300" />
+                  <span>Ajouter à mes stickers</span>
+                </button>
+              )}
+
 
               <button
                 type="button"

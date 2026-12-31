@@ -48,6 +48,7 @@ import {
   updateSecurityAlertStatus,
 } from '../services/firestoreService';
 import { buildThreatAnalysisPrompt, scanTextForThreats, type ThreatScanResult } from '../utils/securityScanner';
+import { parseAiSseBuffer } from '../utils/aiStreamParser';
 import { Avatar } from './Avatar';
 
 interface AiAssistantModalProps {
@@ -478,19 +479,33 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
       : '';
 
     try {
+      const requestPayload = {
+        messages: historyForContext.map((m) => ({ sender: m.sender, text: m.text })),
+        userName: currentUser.fullName,
+        userUid: currentUser.uid,
+        isAdmin: isSuperAdmin,
+        lang,
+        mode: aiMode,
+        ...(activeAlertsSummary ? { securityContext: activeAlertsSummary } : {}),
+      };
+
+      const fetchNonStreamReply = async (): Promise<string> => {
+        const fallbackResp = await fetch('/api/ai-assistant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...requestPayload, stream: false }),
+        });
+        const data = (await fallbackResp.json().catch(() => ({}))) as { reply?: string; error?: string };
+        if (!fallbackResp.ok || !data.reply) {
+          throw new Error(data.error || "Impossible d'obtenir une réponse pour le moment.");
+        }
+        return data.reply;
+      };
+
       const resp = await fetch('/api/ai-assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: historyForContext.map((m) => ({ sender: m.sender, text: m.text })),
-          userName: currentUser.fullName,
-          userUid: currentUser.uid,
-          isAdmin: isSuperAdmin,
-          lang,
-          stream: true,
-          mode: aiMode,
-          ...(activeAlertsSummary ? { securityContext: activeAlertsSummary } : {}),
-        }),
+        body: JSON.stringify({ ...requestPayload, stream: true }),
       });
 
       const contentType = resp.headers.get('content-type') || '';
@@ -500,38 +515,42 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let streamErrorMsg: string | null = null;
 
         while (true) {
           const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const events = buffer.split('\n\n');
-          buffer = events.pop() || '';
+          if (value) {
+            buffer += decoder.decode(value, { stream: !done });
+          } else if (done) {
+            buffer += decoder.decode();
+          }
 
-          for (const rawEv of events) {
-            const dataLine = rawEv
-              .split('\n')
-              .find((l) => l.startsWith('data:'));
-            if (!dataLine) continue;
-            try {
-              const payload = JSON.parse(dataLine.slice(5).trim()) as {
-                type?: string;
-                text?: string;
-                error?: string;
-              };
-              if (payload.type === 'delta' && payload.text) {
-                finalReply += payload.text;
-                setMessages((prev) =>
-                  prev.map((m) => (m.id === aiMsgId ? { ...m, text: finalReply } : m))
-                );
-              } else if (payload.type === 'error') {
-                throw new Error(payload.error || 'Erreur de réponse IA');
-              }
-            } catch (parseErr) {
-              if (parseErr instanceof Error && parseErr.message !== 'Unexpected end of JSON input') {
-                if (!parseErr.message.includes('JSON')) throw parseErr;
-              }
+          const parsed = parseAiSseBuffer(buffer, done);
+          buffer = parsed.rest;
+
+          for (const ev of parsed.events) {
+            if (ev.type === 'delta' && ev.text) {
+              finalReply += ev.text;
+              setMessages((prev) =>
+                prev.map((m) => (m.id === aiMsgId ? { ...m, text: finalReply } : m))
+              );
+            } else if (ev.type === 'error') {
+              streamErrorMsg = ev.error || 'Erreur de réponse IA';
             }
+          }
+
+          if (done) break;
+        }
+
+        if (!finalReply.trim()) {
+          if (streamErrorMsg) {
+            try {
+              finalReply = await fetchNonStreamReply();
+            } catch (fallbackErr) {
+              throw fallbackErr instanceof Error ? fallbackErr : new Error(streamErrorMsg);
+            }
+          } else {
+            finalReply = await fetchNonStreamReply();
           }
         }
       } else {
@@ -974,7 +993,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                   onClick={() => handleAskSolutionsForAlert(activeSecurityAlerts[0])}
                   className="px-2.5 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-[11px] font-semibold"
                 >
-                  Solutions vites Meta AI
+                  Solutions rapides Meta AI
                 </button>
                 {activeSecurityAlerts[0].actorId !== currentUser.uid && (
                   <button
@@ -1258,7 +1277,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                         disabled={!scannerInput.trim() || loading}
                         className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-violet-700 hover:opacity-95 disabled:opacity-50 text-white text-xs font-semibold"
                       >
-                        Solutions vites Meta AI
+                        Solutions rapides Meta AI
                       </button>
                     </div>
                   </div>

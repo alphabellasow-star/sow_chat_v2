@@ -468,14 +468,16 @@ export async function sendMessage(params: {
 
   const previewText =
     params.type === 'voice'
-      ? 'Message vocal'
-      : params.type === 'image'
-        ? params.text || 'Photo'
-        : params.type === 'video'
-          ? params.text || 'Vidéo'
-          : params.type === 'file'
-            ? params.mediaName || 'Document'
-            : params.text;
+      ? '🎤 Message vocal'
+      : params.type === 'sticker'
+        ? `🎨 Sticker · ${params.text || 'SowChat'}`
+        : params.type === 'image'
+          ? params.text || '📷 Photo'
+          : params.type === 'video'
+            ? params.text || '🎬 Vidéo'
+            : params.type === 'file'
+              ? `📄 ${params.mediaName || 'Document'}`
+              : params.text;
 
   const unreadRecipients = (params.recipientIds || [])
     .filter((id) => id && id !== params.senderId)
@@ -656,14 +658,16 @@ export async function pinConversationMessage(
 ): Promise<void> {
   const path = `conversations/${conversationId}`;
   const preview =
-    msg.text?.trim() ||
-    (msg.type === 'voice'
-      ? 'Message vocal'
-      : msg.type === 'image'
-        ? 'Photo'
-        : msg.type === 'video'
-          ? 'Vidéo'
-          : msg.mediaName || 'Document');
+    msg.type === 'sticker'
+      ? `🎨 Sticker · ${msg.text || 'SowChat'}`
+      : msg.text?.trim() ||
+        (msg.type === 'voice'
+          ? '🎤 Message vocal'
+          : msg.type === 'image'
+            ? '📷 Photo'
+            : msg.type === 'video'
+              ? '🎬 Vidéo'
+              : msg.mediaName || 'Document');
   try {
     await updateDoc(doc(db, 'conversations', conversationId), {
       pinnedMessageId: sanitizeId(msg.id),
@@ -763,6 +767,7 @@ export async function createGroupConversation(params: {
     groupId,
     title: params.name.trim().slice(0, 100),
     photoUrl: (params.photoUrl || '').slice(0, 160000),
+    adminOnlySend: params.adminOnlySend,
     lastMessageText: `Groupe créé par ${params.creator.fullName}`,
     lastMessageType: 'system',
     lastSenderId: params.creator.uid,
@@ -809,6 +814,19 @@ export async function createGroupConversation(params: {
   }
 }
 
+export function subscribeGroupDetails(
+  groupId: string,
+  onData: (group: GroupDoc | null) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'groups', groupId),
+    (snap) => {
+      onData(snap.exists() ? (snap.data() as GroupDoc) : null);
+    },
+    () => onData(null)
+  );
+}
+
 export async function getGroupDetails(groupId: string): Promise<{ group: GroupDoc | null; members: GroupMember[] }> {
   try {
     const groupSnap = await getDoc(doc(db, 'groups', groupId));
@@ -840,7 +858,52 @@ export async function updateGroupInfo(
   const convUpdates: Record<string, unknown> = { updatedAt: serverTimestamp() };
   if (updates.name !== undefined) convUpdates.title = updates.name.slice(0, 100);
   if (updates.photoUrl !== undefined) convUpdates.photoUrl = updates.photoUrl.slice(0, 160000);
+  if (updates.adminOnlySend !== undefined) convUpdates.adminOnlySend = updates.adminOnlySend;
   batch.update(doc(db, 'conversations', conversationId), convUpdates);
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `groups/${groupId}`);
+  }
+}
+
+export async function setGroupSendPermission(
+  groupId: string,
+  conversationId: string,
+  adminOnlySend: boolean,
+  changedByUid: string,
+  changedByName: string
+): Promise<void> {
+  const msgId = generateDocId('sys');
+  const systemText = adminOnlySend
+    ? `${changedByName} a réglé l’envoi aux administrateurs uniquement.`
+    : `${changedByName} a autorisé tous les membres à envoyer des messages.`;
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'groups', groupId), {
+    adminOnlySend,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'conversations', conversationId), {
+    adminOnlySend,
+    lastMessageText: systemText.slice(0, 240),
+    lastMessageType: 'system',
+    lastSenderId: changedByUid,
+    lastMessageAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'conversations', conversationId, 'messages', msgId), {
+    id: msgId,
+    conversationId,
+    senderId: changedByUid,
+    senderName: changedByName.slice(0, 80),
+    type: 'system',
+    text: systemText,
+    edited: false,
+    deleted: false,
+    readBy: [changedByUid],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
   try {
     await batch.commit();
   } catch (err) {
@@ -964,7 +1027,12 @@ export async function joinGroupViaLink(groupId: string, user: UserPublic): Promi
   }
 }
 
-export async function closeGroup(groupId: string, conversationId: string, closedByName: string): Promise<void> {
+export async function closeGroup(
+  groupId: string,
+  conversationId: string,
+  closedByName: string,
+  closedByUid = 'system'
+): Promise<void> {
   const msgId = generateDocId('sys');
   const batch = writeBatch(db);
   batch.update(doc(db, 'groups', groupId), {
@@ -976,13 +1044,14 @@ export async function closeGroup(groupId: string, conversationId: string, closed
     closed: true,
     lastMessageText: `Groupe fermé par ${closedByName}`,
     lastMessageType: 'system',
+    lastSenderId: closedByUid,
     lastMessageAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
   batch.set(doc(db, 'conversations', conversationId, 'messages', msgId), {
     id: msgId,
     conversationId,
-    senderId: 'system',
+    senderId: closedByUid,
     senderName: 'SowChat',
     type: 'system',
     text: `Ce groupe a été fermé par ${closedByName}.`,

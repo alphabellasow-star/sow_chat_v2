@@ -239,7 +239,11 @@ export const ChatList: React.FC<ChatListProps> = ({
             <div className="flex items-baseline justify-between gap-2">
               <span className="font-semibold text-sm text-slate-900 dark:text-white truncate inline-flex items-center gap-1.5">
                 {displayName}
-                {conv.closed && <Lock className="w-3 h-3 text-slate-400 shrink-0" />}
+                {conv.closed ? (
+                  <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                ) : isGroup && conv.adminOnlySend ? (
+                  <Shield className="w-3 h-3 text-violet-500 shrink-0" />
+                ) : null}
               </span>
               <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0 inline-flex items-center gap-1">
                 {isPinned && <Pin className="w-3 h-3 text-violet-500" />}
