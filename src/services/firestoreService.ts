@@ -55,6 +55,7 @@ import type {
   UserPublic,
 } from '../types/sowchat';
 import { buildInternalHandle, generateDocId, makeDirectConversationId, sanitizeId } from '../utils/validation';
+import { toggleReactionMap, type ReactionsMap } from '../utils/chatFeatures';
 
 // ─── USERS & PROFILES ───────────────────────────────────────────────────────
 
@@ -459,6 +460,7 @@ export async function sendMessage(params: {
   mediaSize?: number;
   durationSec?: number;
   recipientIds?: string[];
+  mentionedUids?: string[];
 }): Promise<string> {
   const msgId = generateDocId('msg');
   const convRef = doc(db, 'conversations', params.conversationId);
@@ -474,6 +476,10 @@ export async function sendMessage(params: {
           : params.type === 'file'
             ? params.mediaName || 'Document'
             : params.text;
+
+  const unreadRecipients = (params.recipientIds || [])
+    .filter((id) => id && id !== params.senderId)
+    .slice(0, 50);
 
   const batch = writeBatch(db);
   const msgPayload: Record<string, unknown> = {
@@ -508,19 +514,25 @@ export async function sendMessage(params: {
     lastMessageType: params.type,
     lastSenderId: params.senderId,
     lastMessageAt: serverTimestamp(),
+    unreadBy: unreadRecipients,
     updatedAt: serverTimestamp(),
   });
 
   try {
     await batch.commit();
+    const mentionSet = new Set((params.mentionedUids || []).filter((id) => id && id !== params.senderId));
     if (params.recipientIds && params.recipientIds.length > 0) {
       const targets = params.recipientIds.filter((id) => id !== params.senderId).slice(0, 10);
       await Promise.all(
         targets.map((recipientId) =>
           createNotification({
             userId: recipientId,
-            type: params.recipientIds && params.recipientIds.length > 2 ? 'group' : 'message',
-            title: params.senderName,
+            type: mentionSet.has(recipientId)
+              ? 'mention'
+              : params.recipientIds && params.recipientIds.length > 2
+                ? 'group'
+                : 'message',
+            title: mentionSet.has(recipientId) ? `${params.senderName} vous a mentionné` : params.senderName,
             body: previewText.slice(0, 180),
             linkConversationId: params.conversationId,
           }).catch(() => undefined)
@@ -597,7 +609,6 @@ export async function deleteConversationAndMessages(conversationId: string): Pro
 }
 
 export async function markMessageRead(conversationId: string, messageId: string, uid: string): Promise<void> {
-  const path = `conversations/${conversationId}/messages/${messageId}`;
   try {
     await updateDoc(doc(db, 'conversations', conversationId, 'messages', messageId), {
       readBy: arrayUnion(uid),
@@ -605,6 +616,79 @@ export async function markMessageRead(conversationId: string, messageId: string,
     });
   } catch {
     // Non-fatal background receipt update
+  }
+}
+
+export async function markConversationRead(conversationId: string, uid: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'conversations', conversationId), {
+      unreadBy: arrayRemove(uid),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal unread badge clear
+  }
+}
+
+export async function toggleMessageReaction(
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+  uid: string,
+  currentReactions?: ReactionsMap
+): Promise<void> {
+  const path = `conversations/${conversationId}/messages/${messageId}`;
+  const nextReactions = toggleReactionMap(currentReactions, emoji, uid);
+  try {
+    await updateDoc(doc(db, 'conversations', conversationId, 'messages', messageId), {
+      reactions: nextReactions,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function pinConversationMessage(
+  conversationId: string,
+  msg: Pick<ChatMessage, 'id' | 'text' | 'type' | 'senderName' | 'mediaName'>,
+  pinnedByUid: string
+): Promise<void> {
+  const path = `conversations/${conversationId}`;
+  const preview =
+    msg.text?.trim() ||
+    (msg.type === 'voice'
+      ? 'Message vocal'
+      : msg.type === 'image'
+        ? 'Photo'
+        : msg.type === 'video'
+          ? 'Vidéo'
+          : msg.mediaName || 'Document');
+  try {
+    await updateDoc(doc(db, 'conversations', conversationId), {
+      pinnedMessageId: sanitizeId(msg.id),
+      pinnedMessageText: preview.slice(0, 200),
+      pinnedMessageSender: msg.senderName.slice(0, 80),
+      pinnedBy: pinnedByUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function unpinConversationMessage(conversationId: string): Promise<void> {
+  const path = `conversations/${conversationId}`;
+  try {
+    await updateDoc(doc(db, 'conversations', conversationId), {
+      pinnedMessageId: '',
+      pinnedMessageText: '',
+      pinnedMessageSender: '',
+      pinnedBy: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
@@ -918,26 +1002,38 @@ export async function closeGroup(groupId: string, conversationId: string, closed
 // ─── STATUSES (24H) ─────────────────────────────────────────────────────────
 
 export function subscribeStatuses(uid: string, onData: (statuses: StatusPost[]) => void): Unsubscribe {
-  const q = query(collection(db, 'statuses'), where('visibility', '==', 'everyone'), limit(50));
-  const ownQ = query(collection(db, 'statuses'), where('authorId', '==', uid), limit(20));
+  const q = query(collection(db, 'statuses'), where('visibility', '==', 'everyone'), limit(150));
+  const contactsQ = query(
+    collection(db, 'statuses'),
+    where('visibility', '==', 'contacts'),
+    where('allowedViewerIds', 'array-contains', uid),
+    limit(150)
+  );
+  const ownQ = query(collection(db, 'statuses'), where('authorId', '==', uid), limit(100));
   let publicItems: StatusPost[] = [];
+  let contactItems: StatusPost[] = [];
   let ownItems: StatusPost[] = [];
   const merge = () => {
     const map = new Map<string, StatusPost>();
-    [...publicItems, ...ownItems].forEach((s) => map.set(s.id, s));
+    [...publicItems, ...contactItems, ...ownItems].forEach((s) => map.set(s.id, s));
     onData(Array.from(map.values()));
   };
   const unsub1 = onSnapshot(q, (snap) => {
     publicItems = snap.docs.map((d) => d.data() as StatusPost);
     merge();
   }, () => merge());
-  const unsub2 = onSnapshot(ownQ, (snap) => {
+  const unsub2 = onSnapshot(contactsQ, (snap) => {
+    contactItems = snap.docs.map((d) => d.data() as StatusPost);
+    merge();
+  }, () => merge());
+  const unsub3 = onSnapshot(ownQ, (snap) => {
     ownItems = snap.docs.map((d) => d.data() as StatusPost);
     merge();
   }, () => merge());
   return () => {
     unsub1();
     unsub2();
+    unsub3();
   };
 }
 
@@ -947,26 +1043,44 @@ export async function createStatus(params: {
   content: string;
   bgGradient: string;
   mediaUrl?: string;
+  clipStartSec?: number;
+  clipEndSec?: number;
   visibility: StatusVisibility;
+  allowedViewerIds?: string[];
 }): Promise<void> {
   const statusId = generateDocId('st');
   const expiresAt = Timestamp.fromDate(new Date(Date.now() + 24 * 60 * 60 * 1000));
+  const payload: Record<string, unknown> = {
+    id: statusId,
+    authorId: params.author.uid,
+    authorName: params.author.fullName.slice(0, 80),
+    authorUsername: params.author.username.slice(0, 32),
+    authorPhoto: (params.author.photoUrl || '').slice(0, 160000),
+    type: params.type,
+    content: params.content.slice(0, 500),
+    bgGradient: params.bgGradient.slice(0, 80),
+    mediaUrl: (params.mediaUrl || '').slice(0, 550000),
+    visibility: params.visibility,
+    expiresAt,
+    viewCount: 0,
+    createdAt: serverTimestamp(),
+  };
+  if (
+    params.type === 'video' &&
+    typeof params.clipStartSec === 'number' &&
+    typeof params.clipEndSec === 'number' &&
+    params.clipEndSec > params.clipStartSec
+  ) {
+    payload.clipStartSec = Math.round(params.clipStartSec * 10) / 10;
+    payload.clipEndSec = Math.round(params.clipEndSec * 10) / 10;
+  }
+  if (params.visibility === 'contacts') {
+    payload.allowedViewerIds = Array.from(
+      new Set((params.allowedViewerIds || []).filter((id) => id && id !== params.author.uid))
+    ).slice(0, 50);
+  }
   try {
-    await setDoc(doc(db, 'statuses', statusId), {
-      id: statusId,
-      authorId: params.author.uid,
-      authorName: params.author.fullName.slice(0, 80),
-      authorUsername: params.author.username.slice(0, 32),
-      authorPhoto: (params.author.photoUrl || '').slice(0, 160000),
-      type: params.type,
-      content: params.content.slice(0, 500),
-      bgGradient: params.bgGradient.slice(0, 80),
-      mediaUrl: (params.mediaUrl || '').slice(0, 550000),
-      visibility: params.visibility,
-      expiresAt,
-      viewCount: 0,
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'statuses', statusId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `statuses/${statusId}`);
   }

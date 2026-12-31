@@ -154,7 +154,7 @@ service cloud.firestore {
 
     function isValidConversation(data) {
       return data.keys().hasAll(['id', 'type', 'participantIds', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'type', 'participantIds', 'groupId', 'title', 'photoUrl', 'closed', 'lastMessageText', 'lastMessageType', 'lastSenderId', 'lastMessageAt', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'type', 'participantIds', 'groupId', 'title', 'photoUrl', 'closed', 'lastMessageText', 'lastMessageType', 'lastSenderId', 'lastMessageAt', 'unreadBy', 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSender', 'pinnedBy', 'createdBy', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
         data.type in ['direct', 'group'] &&
         isStringList(data.participantIds, 50) && data.participantIds.size() >= 1 &&
@@ -166,6 +166,11 @@ service cloud.firestore {
         (!('lastMessageType' in data) || data.lastMessageType in ['text', 'voice', 'image', 'video', 'file', 'system']) &&
         isOptString(data, 'lastSenderId', 128) &&
         (!('lastMessageAt' in data) || data.lastMessageAt is timestamp) &&
+        (!('unreadBy' in data) || isStringList(data.unreadBy, 50)) &&
+        isOptString(data, 'pinnedMessageId', 128) &&
+        isOptString(data, 'pinnedMessageText', 200) &&
+        isOptString(data, 'pinnedMessageSender', 80) &&
+        isOptString(data, 'pinnedBy', 128) &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -173,7 +178,7 @@ service cloud.firestore {
 
     function isValidMessage(data) {
       return data.keys().hasAll(['id', 'conversationId', 'senderId', 'senderName', 'type', 'text', 'edited', 'deleted', 'readBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'conversationId', 'senderId', 'senderName', 'type', 'text', 'replyToId', 'replyToText', 'replyToSender', 'forwardedFrom', 'mediaUrl', 'mediaName', 'mediaMime', 'mediaSize', 'durationSec', 'edited', 'deleted', 'readBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'conversationId', 'senderId', 'senderName', 'type', 'text', 'replyToId', 'replyToText', 'replyToSender', 'forwardedFrom', 'mediaUrl', 'mediaName', 'mediaMime', 'mediaSize', 'durationSec', 'reactions', 'edited', 'deleted', 'readBy', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
         data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 128 &&
         data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
@@ -187,8 +192,9 @@ service cloud.firestore {
         isOptString(data, 'mediaUrl', 550000) &&
         isOptString(data, 'mediaName', 160) &&
         isOptString(data, 'mediaMime', 120) &&
-        isOptNumber(data, 'mediaSize', 0, 50000000) &&
-        isOptNumber(data, 'durationSec', 0, 600) &&
+        isOptNumber(data, 'mediaSize', 0, 100000000) &&
+        isOptNumber(data, 'durationSec', 0, 86400) &&
+        (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 10)) &&
         data.edited is bool &&
         data.deleted is bool &&
         isStringList(data.readBy, 50) &&
@@ -236,7 +242,7 @@ service cloud.firestore {
 
     function isValidStatus(data) {
       return data.keys().hasAll(['id', 'authorId', 'authorName', 'type', 'visibility', 'expiresAt', 'viewCount', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'authorId', 'authorName', 'authorUsername', 'authorPhoto', 'type', 'content', 'bgGradient', 'mediaUrl', 'visibility', 'expiresAt', 'viewCount', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'authorId', 'authorName', 'authorUsername', 'authorPhoto', 'type', 'content', 'bgGradient', 'mediaUrl', 'clipStartSec', 'clipEndSec', 'visibility', 'allowedViewerIds', 'expiresAt', 'viewCount', 'createdAt']) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
         data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
         data.authorName is string && data.authorName.size() <= 80 &&
@@ -246,7 +252,11 @@ service cloud.firestore {
         isOptString(data, 'content', 500) &&
         isOptString(data, 'bgGradient', 80) &&
         isOptString(data, 'mediaUrl', 550000) &&
+        isOptNumber(data, 'clipStartSec', 0, 86400) &&
+        isOptNumber(data, 'clipEndSec', 0, 86400) &&
+        (!('clipStartSec' in data) || !('clipEndSec' in data) || (data.clipEndSec > data.clipStartSec && (data.clipEndSec - data.clipStartSec) <= 120.5)) &&
         data.visibility in ['everyone', 'contacts', 'nobody'] &&
+        (!('allowedViewerIds' in data) || isStringList(data.allowedViewerIds, 50)) &&
         data.expiresAt is timestamp &&
         data.viewCount is number && data.viewCount >= 0 && data.viewCount <= 1000000 &&
         data.createdAt is timestamp;
@@ -499,7 +509,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (request.auth.uid in existing().participantIds && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastSenderId', 'lastMessageAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastSenderId', 'lastMessageAt', 'unreadBy', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['unreadBy', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSender', 'pinnedBy', 'updatedAt']) ||
             (existing().type == 'group' && isGroupAdmin(existing().groupId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['title', 'photoUrl', 'participantIds', 'closed', 'updatedAt'])) ||
             (existing().type == 'group' &&
@@ -549,7 +561,8 @@ service cloud.firestore {
           incoming().updatedAt == request.time && (
             (existing().senderId == request.auth.uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'deleted', 'mediaUrl', 'mediaName', 'updatedAt'])) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
           );
         allow delete: if isVerifiedUser() && isValidId(conversationId) && isValidId(messageId) &&
           isConversationMember(conversationId);
@@ -638,10 +651,16 @@ service cloud.firestore {
     // 6. Statuses (24-hour stories)
     match /statuses/{statusId} {
       allow get: if isSignedIn() && isValidId(statusId) && (
-        existing().authorId == request.auth.uid || existing().visibility == 'everyone' || isAdmin()
+        existing().authorId == request.auth.uid ||
+        existing().visibility == 'everyone' ||
+        (existing().visibility == 'contacts' && ('allowedViewerIds' in existing()) && request.auth.uid in existing().allowedViewerIds) ||
+        isAdmin()
       );
       allow list: if isSignedIn() && (
-        resource.data.authorId == request.auth.uid || resource.data.visibility == 'everyone' || isAdmin()
+        resource.data.authorId == request.auth.uid ||
+        resource.data.visibility == 'everyone' ||
+        (resource.data.visibility == 'contacts' && ('allowedViewerIds' in resource.data) && request.auth.uid in resource.data.allowedViewerIds) ||
+        isAdmin()
       );
       allow create: if isVerifiedUser() && isValidId(statusId) &&
         isValidStatus(incoming()) &&

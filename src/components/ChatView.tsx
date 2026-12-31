@@ -18,6 +18,8 @@ import {
   Pause,
   Pencil,
   Phone,
+  Pin,
+  PinOff,
   Play,
   Reply,
   Search,
@@ -27,6 +29,8 @@ import {
   ShieldAlert,
   ShieldOff,
   Smile,
+  SmilePlus,
+  Star,
   Trash2,
   UserPlus,
   Users,
@@ -51,7 +55,9 @@ import {
   editMessage,
   getGroupDetails,
   logSecurityAlert,
+  markConversationRead,
   markMessageRead,
+  pinConversationMessage,
   removeOrLeaveGroupMember,
   searchUsersDirectory,
   sendMessage,
@@ -60,11 +66,33 @@ import {
   subscribeMessages,
   subscribeTyping,
   subscribeUserPublic,
+  toggleMessageReaction,
+  unpinConversationMessage,
   updateGroupInfo,
 } from '../services/firestoreService';
-import { blobToDataUrl, compressImageToDataUrl, readFileAsDataUrl } from '../utils/media';
+import { uploadSowChatMedia } from '../services/storageService';
+import { compressImageToDataUrl } from '../utils/media';
 import { formatPresenceLabel, getMessageReadStatus } from '../utils/presence';
 import { buildThreatAnalysisPrompt, scanTextForThreats } from '../utils/securityScanner';
+import {
+  REACTION_EMOJIS,
+  extractMentionQuery,
+  findMentionedUsers,
+  insertMentionAtCursor,
+  loadStarredMessageIds,
+  splitTextByMentions,
+  toggleStarredMessageId,
+  type MentionQueryMatch,
+} from '../utils/chatFeatures';
+import {
+  enqueuePendingMessage,
+  estimateStringBytes,
+  getImageCompressionForSettings,
+  listPendingMessages,
+  loadTurboSettings,
+  recordDataUsage,
+  removePendingMessage,
+} from '../utils/turboAndData';
 import { formatDuration, formatMessageTime, getSafeMediaUrl, validateAttachmentFile } from '../utils/validation';
 import { Avatar } from './Avatar';
 
@@ -104,6 +132,7 @@ const VoiceBubblePlayer: React.FC<{
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [totalDur, setTotalDur] = useState(durationSec);
+  const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
 
   const toggle = () => {
     const el = audioRef.current;
@@ -112,12 +141,21 @@ const VoiceBubblePlayer: React.FC<{
       el.pause();
       setPlaying(false);
     } else {
+      el.playbackRate = playbackRate;
       void el.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
     }
   };
 
+  const cycleSpeed = () => {
+    const next: 1 | 1.5 | 2 = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
+    setPlaybackRate(next);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = next;
+    }
+  };
+
   return (
-    <div className="flex items-center gap-3 min-w-[200px]">
+    <div className="flex items-center gap-2.5 min-w-[215px]">
       <audio
         ref={audioRef}
         src={src}
@@ -160,6 +198,18 @@ const VoiceBubblePlayer: React.FC<{
           <span>{formatDuration(totalDur)}</span>
         </div>
       </div>
+      <button
+        type="button"
+        onClick={cycleSpeed}
+        aria-label="Vitesse de lecture"
+        className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold tabular-nums shrink-0 transition-colors ${
+          isOwn
+            ? 'bg-white/15 hover:bg-white/25 text-white'
+            : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200'
+        }`}
+      >
+        {playbackRate}×
+      </button>
       {onDownload && (
         <button
           type="button"
@@ -208,6 +258,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [fileError, setFileError] = useState('');
   const [sending, setSending] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
 
   // Message delete modal & deleted for me persistence
   const [deleteConfirmMsg, setDeleteConfirmMsg] = useState<ChatMessage | null>(null);
@@ -245,9 +296,67 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [memberResults, setMemberResults] = useState<UserPublic[]>([]);
 
   const endRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const typingTimeoutRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestMessagesRef = useRef<ChatMessage[]>([]);
+  const [starredIds, setStarredIds] = useState<string[]>(() =>
+    loadStarredMessageIds(currentUser.uid, conversation.id)
+  );
+  const [showStarredOnly, setShowStarredOnly] = useState(false);
+  const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
+  const [mentionMatch, setMentionMatch] = useState<MentionQueryMatch | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [zoomPhoto, setZoomPhoto] = useState<{ url: string; name: string } | null>(null);
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(
+    () => listPendingMessages(currentUser.uid).filter((m) => m.conversationId === conversation.id).length
+  );
+
+  useEffect(() => {
+    setStarredIds(loadStarredMessageIds(currentUser.uid, conversation.id));
+    setShowStarredOnly(false);
+    setReactionPickerMsgId(null);
+    setMentionMatch(null);
+    setZoomPhoto(null);
+  }, [conversation.id, currentUser.uid]);
+
+  // Auto-flush SowChat Low Network offline message queue whenever connection returns
+  useEffect(() => {
+    const flushQueue = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const queued = listPendingMessages(currentUser.uid).filter(
+        (m) => m.conversationId === conversation.id
+      );
+      if (queued.length === 0) {
+        setPendingOfflineCount(0);
+        return;
+      }
+      for (const qm of queued) {
+        try {
+          await sendMessage({
+            conversationId: qm.conversationId,
+            senderId: qm.senderId,
+            senderName: qm.senderName,
+            type: 'text',
+            text: qm.text,
+            replyTo: qm.replyTo,
+            recipientIds: qm.recipientIds,
+          });
+          recordDataUsage('messages', estimateStringBytes(qm.text) + 180);
+          removePendingMessage(currentUser.uid, qm.localId);
+        } catch {
+          break;
+        }
+      }
+      setPendingOfflineCount(
+        listPendingMessages(currentUser.uid).filter((m) => m.conversationId === conversation.id).length
+      );
+    };
+    void flushQueue();
+    window.addEventListener('online', flushQueue);
+    return () => window.removeEventListener('online', flushQueue);
+  }, [conversation.id, currentUser.uid]);
 
   const isGroup = conversation.type === 'group';
   const otherUid = !isGroup ? conversation.participantIds.find((id) => id !== currentUser.uid) || '' : '';
@@ -264,6 +373,55 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const isCurrentGroupAdmin = myMemberRole === 'admin';
   const isGroupClosed = isGroup && (Boolean(groupDoc?.closed) || Boolean(conversation.closed));
   const cannotSendBecauseAdminOnly = isGroup && Boolean(groupDoc?.adminOnlySend) && !isCurrentGroupAdmin;
+
+  const chatParticipants = useMemo(() => {
+    const map = new Map<string, UserPublic>();
+    for (const id of conversation.participantIds) {
+      if (id === currentUser.uid) continue;
+      if (usersById[id]) {
+        map.set(id, usersById[id]);
+      } else if (!isGroup && liveOtherUser && liveOtherUser.uid === id) {
+        map.set(id, liveOtherUser);
+      }
+    }
+    for (const m of groupMembers) {
+      if (m.uid === currentUser.uid) continue;
+      if (!map.has(m.uid)) {
+        map.set(
+          m.uid,
+          usersById[m.uid] || {
+            uid: m.uid,
+            fullName: m.fullName || 'Membre',
+            username: (m.fullName || 'membre').toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+            usernameLower: (m.fullName || 'membre').toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+            phoneVisible: false,
+            isVerified: false,
+            isSuspended: false,
+            language: lang,
+            theme: 'light',
+            createdAt: '',
+            updatedAt: '',
+          }
+        );
+      }
+    }
+    return Array.from(map.values());
+  }, [conversation.participantIds, currentUser.uid, usersById, isGroup, liveOtherUser, groupMembers, lang]);
+
+  const mentionSuggestions = useMemo(() => {
+    if (!mentionMatch) return [];
+    const q = mentionMatch.query;
+    return chatParticipants
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.fullName.toLowerCase().includes(q) ||
+          u.username.toLowerCase().includes(q) ||
+          (u.firstName && u.firstName.toLowerCase().includes(q))
+        );
+      })
+      .slice(0, 6);
+  }, [mentionMatch, chatParticipants]);
 
   // Direct live subscription to contact's presence (En ligne / En ligne à HH:MM)
   useEffect(() => {
@@ -283,7 +441,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     const markVisibleUnread = (items: ChatMessage[]) => {
-      if (!showReadReceipts || document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden') return;
+      void markConversationRead(conversation.id, currentUser.uid);
+      if (!showReadReceipts) return;
       items.slice(-25).forEach((m) => {
         if (m.senderId !== currentUser.uid && !m.readBy.includes(currentUser.uid)) {
           void markMessageRead(conversation.id, m.id, currentUser.uid);
@@ -339,10 +499,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const visibleMessages = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
-    const notDeletedForMe = messages.filter((m) => !deletedForMeIds.includes(m.id));
-    if (!needle) return notDeletedForMe;
-    return notDeletedForMe.filter((m) => !m.deleted && m.text.toLowerCase().includes(needle));
-  }, [messages, searchQuery, deletedForMeIds]);
+    let list = messages.filter((m) => !deletedForMeIds.includes(m.id));
+    if (showStarredOnly) {
+      list = list.filter((m) => !m.deleted && starredIds.includes(m.id));
+    }
+    if (!needle) return list;
+    return list.filter((m) => !m.deleted && m.text.toLowerCase().includes(needle));
+  }, [messages, searchQuery, deletedForMeIds, showStarredOnly, starredIds]);
+
+  const jumpToMessage = (msgId: string) => {
+    setShowStarredOnly(false);
+    setShowSearch(false);
+    setSearchQuery('');
+    window.setTimeout(() => {
+      const target = msgRefs.current[msgId];
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlightedMsgId(msgId);
+        window.setTimeout(() => {
+          setHighlightedMsgId((prev) => (prev === msgId ? null : prev));
+        }, 2000);
+      }
+    }, 60);
+  };
 
   const handleDownloadMedia = (mediaUrl: string, filename: string) => {
     try {
@@ -397,13 +576,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   };
 
-  const handleInputChange = (val: string) => {
+  const handleInputChange = (val: string, cursorPos?: number) => {
     setText(val);
+    const pos = typeof cursorPos === 'number' ? cursorPos : val.length;
+    setMentionMatch(extractMentionQuery(val, pos));
     void setTypingState(conversation.id, currentUser.uid, currentUser.fullName, val.trim().length > 0);
     if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
     typingTimeoutRef.current = window.setTimeout(() => {
       void setTypingState(conversation.id, currentUser.uid, currentUser.fullName, false);
     }, 3000);
+  };
+
+  const handleSelectMention = (user: UserPublic) => {
+    if (!mentionMatch) return;
+    const { nextText, nextCursor } = insertMentionAtCursor(text, mentionMatch, user.fullName);
+    setText(nextText);
+    setMentionMatch(null);
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(nextCursor, nextCursor);
+    });
   };
 
   const handleSend = async (e?: React.FormEvent) => {
@@ -426,20 +618,64 @@ export const ChatView: React.FC<ChatViewProps> = ({
             detail: `${threat.title} dans ${isGroup ? displayName : 'discussion privée'} : "${trimmed.slice(0, 180)}"`,
           });
         }
-        await sendMessage({
-          conversationId: conversation.id,
-          senderId: currentUser.uid,
-          senderName: currentUser.fullName,
-          type: 'text',
-          text: trimmed,
-          replyTo: replyTo
-            ? { id: replyTo.id, text: replyTo.text || replyTo.type, sender: replyTo.senderName }
-            : undefined,
-          recipientIds: conversation.participantIds,
-        });
+        const msgReply = replyTo
+          ? { id: replyTo.id, text: replyTo.text || replyTo.type, sender: replyTo.senderName }
+          : undefined;
+        const mentionedUids = findMentionedUsers(trimmed, chatParticipants).map((u) => u.uid);
+
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          enqueuePendingMessage(currentUser.uid, {
+            localId: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            conversationId: conversation.id,
+            senderId: currentUser.uid,
+            senderName: currentUser.fullName,
+            text: trimmed,
+            replyTo: msgReply,
+            recipientIds: conversation.participantIds,
+            createdAtMs: Date.now(),
+          });
+          setPendingOfflineCount(
+            listPendingMessages(currentUser.uid).filter((m) => m.conversationId === conversation.id).length
+          );
+          setReplyTo(null);
+          setText('');
+          setMentionMatch(null);
+          setShowEmoji(false);
+          return;
+        }
+
+        try {
+          await sendMessage({
+            conversationId: conversation.id,
+            senderId: currentUser.uid,
+            senderName: currentUser.fullName,
+            type: 'text',
+            text: trimmed,
+            replyTo: msgReply,
+            recipientIds: conversation.participantIds,
+            mentionedUids,
+          });
+          recordDataUsage('messages', estimateStringBytes(trimmed) + 180);
+        } catch {
+          // Never lose a message if network drops mid-send
+          enqueuePendingMessage(currentUser.uid, {
+            localId: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            conversationId: conversation.id,
+            senderId: currentUser.uid,
+            senderName: currentUser.fullName,
+            text: trimmed,
+            replyTo: msgReply,
+            recipientIds: conversation.participantIds,
+            createdAtMs: Date.now(),
+          });
+          setPendingOfflineCount(
+            listPendingMessages(currentUser.uid).filter((m) => m.conversationId === conversation.id).length
+          );
+        }
         setReplyTo(null);
       }
       setText('');
+      setMentionMatch(null);
       setShowEmoji(false);
       void setTypingState(conversation.id, currentUser.uid, currentUser.fullName, false);
     } finally {
@@ -466,18 +702,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setFileError(
         check.error === 'file_blocked'
           ? 'Ce type de fichier est bloqué pour votre sécurité et signalé à l’administrateur.'
-          : 'Fichier trop volumineux (limite : 350 Ko pour PDF/Word/Excel/vidéo, 10 Mo avant compression photo).'
+          : 'Fichier trop volumineux (maximum 80 Mo).'
       );
       return;
     }
 
     setSending(true);
+    setUploadPct(0);
     try {
-      let dataUrl = '';
+      let mediaUrl = '';
+      let sentBytes = file.size;
       if (check.category === 'image') {
-        dataUrl = await compressImageToDataUrl(file, 640, 0.72);
+        const comp = getImageCompressionForSettings(loadTurboSettings(currentUser.uid));
+        mediaUrl = await compressImageToDataUrl(file, comp.maxDimension, comp.quality);
+        sentBytes = Math.round(mediaUrl.length * 0.75);
+        setUploadPct(100);
       } else {
-        dataUrl = await readFileAsDataUrl(file);
+        mediaUrl = await uploadSowChatMedia({
+          file,
+          fileName: file.name,
+          contentType: file.type,
+          folder: 'chat',
+          userId: currentUser.uid,
+          onProgress: (pct) => setUploadPct(pct),
+        });
       }
       await sendMessage({
         conversationId: conversation.id,
@@ -485,16 +733,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
         senderName: currentUser.fullName,
         type: check.category === 'image' ? 'image' : check.category === 'video' ? 'video' : 'file',
         text: check.category === 'file' ? file.name : '',
-        mediaUrl: dataUrl,
+        mediaUrl,
         mediaName: file.name,
         mediaMime: file.type,
         mediaSize: file.size,
         recipientIds: conversation.participantIds,
       });
+      recordDataUsage(
+        check.category === 'image' ? 'images' : check.category === 'video' ? 'videos' : 'documents',
+        sentBytes
+      );
     } catch {
       setFileError('Impossible d’envoyer ce fichier.');
     } finally {
       setSending(false);
+      setUploadPct(null);
     }
   };
 
@@ -525,7 +778,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const mimeType = typeof MediaRecorder.isTypeSupported === 'function'
         ? candidates.find((c) => MediaRecorder.isTypeSupported(c))
         : undefined;
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 24000 } : undefined);
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 16000 } : undefined);
       const activeStream = stream;
       chunksRef.current = [];
       recCancelRef.current = false;
@@ -543,37 +796,46 @@ export const ChatView: React.FC<ChatViewProps> = ({
         const resolvedMime = mimeType || chunksRef.current[0]?.type || 'audio/webm';
         const ext = resolvedMime.includes('mp4') ? 'mp4' : resolvedMime.includes('ogg') ? 'ogg' : 'webm';
         const blob = new Blob(chunksRef.current, { type: resolvedMime });
-        if (blob.size > 400_000) {
-          setFileError('Message vocal trop long (limite ~45 secondes).');
-          return;
+        setSending(true);
+        setUploadPct(blob.size > 300 * 1024 ? 5 : null);
+        try {
+          const mediaUrl = await uploadSowChatMedia({
+            file: blob,
+            fileName: `voice_${Date.now()}.${ext}`,
+            contentType: resolvedMime,
+            folder: 'chat',
+            userId: currentUser.uid,
+            onProgress: (pct) => {
+              if (blob.size > 300 * 1024) setUploadPct(pct);
+            },
+          });
+          await sendMessage({
+            conversationId: conversation.id,
+            senderId: currentUser.uid,
+            senderName: currentUser.fullName,
+            type: 'voice',
+            text: '',
+            mediaUrl,
+            mediaName: `voice.${ext}`,
+            mediaMime: resolvedMime,
+            mediaSize: blob.size,
+            durationSec: duration,
+            recipientIds: conversation.participantIds,
+          });
+          recordDataUsage('messages', blob.size);
+        } catch {
+          setFileError('Impossible d’envoyer ce message vocal. Réessayez.');
+        } finally {
+          setSending(false);
+          setUploadPct(null);
         }
-        const dataUrl = await blobToDataUrl(blob);
-        await sendMessage({
-          conversationId: conversation.id,
-          senderId: currentUser.uid,
-          senderName: currentUser.fullName,
-          type: 'voice',
-          text: '',
-          mediaUrl: dataUrl,
-          mediaName: `voice.${ext}`,
-          mediaMime: resolvedMime,
-          mediaSize: blob.size,
-          durationSec: duration,
-          recipientIds: conversation.participantIds,
-        });
       };
       recorderRef.current = recorder;
       recorder.start();
       setIsRecording(true);
       setRecSec(0);
       recTimerRef.current = window.setInterval(() => {
-        setRecSec((prev) => {
-          if (prev >= 44) {
-            recorder.stop();
-            return 45;
-          }
-          return prev + 1;
-        });
+        setRecSec((prev) => prev + 1);
       }, 1000);
     } catch {
       stream?.getTracks().forEach((tr) => tr.stop());
@@ -713,6 +975,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+            {(starredIds.length > 0 || showStarredOnly) && (
+              <button
+                type="button"
+                onClick={() => setShowStarredOnly((v) => !v)}
+                aria-label="Messages importants"
+                title="Messages importants"
+                className={`p-1.5 sm:p-2 rounded-xl min-h-[38px] min-w-[34px] sm:min-w-[40px] flex items-center justify-center transition-colors ${
+                  showStarredOnly
+                    ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-300'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Star className={`w-4 h-4 ${showStarredOnly ? 'fill-amber-500 text-amber-500' : ''}`} />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowSearch((v) => !v)}
@@ -783,20 +1060,80 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
         )}
 
+        {/* Sticky pinned message banner */}
+        {conversation.pinnedMessageId && (
+          <div className="px-3 sm:px-4 py-2 bg-indigo-50/90 dark:bg-indigo-950/60 border-b border-indigo-200/70 dark:border-indigo-800/60 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => jumpToMessage(conversation.pinnedMessageId!)}
+              className="flex items-center gap-2 min-w-0 flex-1 text-start"
+            >
+              <Pin className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold text-blue-900 dark:text-violet-300 truncate">
+                  Message épinglé · {conversation.pinnedMessageSender || 'SowChat'}
+                </p>
+                <p className="text-xs text-slate-700 dark:text-slate-200 truncate">
+                  {conversation.pinnedMessageText}
+                </p>
+              </div>
+            </button>
+            <button
+              type="button"
+              aria-label="Désépingler le message"
+              onClick={() => void unpinConversationMessage(conversation.id)}
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Starred messages filter bar */}
+        {showStarredOnly && (
+          <div className="px-4 py-1.5 bg-amber-50/90 dark:bg-amber-950/40 border-b border-amber-200/70 dark:border-amber-800/50 flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+              Messages importants ({visibleMessages.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowStarredOnly(false)}
+              className="text-[11px] font-semibold underline"
+            >
+              Tout afficher
+            </button>
+          </div>
+        )}
+
         {/* Messages stream */}
         <div className="flex-1 overflow-y-auto px-4 py-5 space-y-3">
           {visibleMessages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center py-12">
-              <p className="text-sm text-slate-500 dark:text-slate-400">{t.noMessages}</p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                {showStarredOnly ? 'Aucun message important pour le moment.' : t.noMessages}
+              </p>
             </div>
           ) : (
             visibleMessages.map((msg) => {
               const isOwn = msg.senderId === currentUser.uid;
               const safeMedia = getSafeMediaUrl(msg.mediaUrl);
-              const othersRead = msg.readBy.some((id) => id !== currentUser.uid);
+              const isStarred = starredIds.includes(msg.id);
+              const isPinned = conversation.pinnedMessageId === msg.id;
+              const reactionEntries = Object.entries(msg.reactions || {}).filter(
+                ([, uids]) => Array.isArray(uids) && uids.length > 0
+              );
 
               return (
-                <div key={msg.id} className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'} group`}>
+                <div
+                  key={msg.id}
+                  ref={(el) => {
+                    msgRefs.current[msg.id] = el;
+                  }}
+                  className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'} group rounded-2xl transition-colors ${
+                    highlightedMsgId === msg.id ? 'bg-violet-500/15 ring-2 ring-violet-400/60 p-1 -m-1' : ''
+                  }`}
+                >
                   {msg.type === 'system' ? (
                     <div className="self-center my-1.5 px-3.5 py-1.5 rounded-full bg-indigo-100/85 dark:bg-indigo-950/75 border border-indigo-200/70 dark:border-indigo-800/60 text-[11px] text-indigo-900 dark:text-indigo-200 font-medium inline-flex items-center gap-1.5 shadow-sm">
                       {msg.text.startsWith('Appel vidéo') && <Video className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300 shrink-0" />}
@@ -841,12 +1178,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <>
                         {msg.type === 'image' && safeMedia && (
                           <div className="mb-1.5">
-                            <img
-                              src={safeMedia}
-                              alt={msg.mediaName || 'Photo'}
-                              referrerPolicy="no-referrer"
-                              className="rounded-xl max-h-72 object-cover"
-                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setZoomPhoto({ url: safeMedia, name: msg.mediaName || 'photo-sowchat.jpg' })
+                              }
+                              className="block rounded-xl overflow-hidden focus:outline-none"
+                              aria-label="Agrandir la photo"
+                            >
+                              <img
+                                src={safeMedia}
+                                alt={msg.mediaName || 'Photo'}
+                                referrerPolicy="no-referrer"
+                                className="rounded-xl max-h-72 object-cover cursor-zoom-in"
+                              />
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleDownloadMedia(safeMedia, msg.mediaName || 'photo-sowchat.jpg')}
@@ -892,7 +1238,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-semibold truncate">{msg.mediaName || 'Document'}</p>
                               <p className="text-[11px] opacity-75 font-mono tabular-nums">
-                                {Math.max(1, Math.round((msg.mediaSize || 0) / 1024))} Ko
+                                {(msg.mediaSize || 0) >= 1024 * 1024
+                                  ? `${((msg.mediaSize || 0) / (1024 * 1024)).toFixed(1)} Mo`
+                                  : `${Math.max(1, Math.round((msg.mediaSize || 0) / 1024))} Ko`}
                               </p>
                             </div>
                             {safeMedia && (
@@ -908,7 +1256,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             )}
                           </div>
                         )}
-                        {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+                        {msg.text && (
+                          <p className="whitespace-pre-wrap break-words">
+                            {splitTextByMentions(msg.text, [...chatParticipants, currentUser]).map((seg, i) =>
+                              seg.isMention ? (
+                                <span
+                                  key={`${msg.id}-m-${i}`}
+                                  className={`font-semibold underline decoration-dotted underline-offset-2 ${
+                                    isOwn ? 'text-cyan-200' : 'text-violet-700 dark:text-violet-300'
+                                  }`}
+                                >
+                                  {seg.text}
+                                </span>
+                              ) : (
+                                <React.Fragment key={`${msg.id}-t-${i}`}>{seg.text}</React.Fragment>
+                              )
+                            )}
+                          </p>
+                        )}
                         {msg.text && (() => {
                           const textThreat = scanTextForThreats(msg.text);
                           if (textThreat.riskLevel === 'safe') return null;
@@ -956,6 +1321,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     )}
 
                     <div className={`flex items-center justify-end gap-1.5 mt-1 text-[10px] font-mono tabular-nums ${isOwn ? 'text-blue-200' : 'text-slate-400'}`}>
+                      {isPinned && <Pin className="w-2.5 h-2.5 text-violet-300" aria-label="Épinglé" />}
+                      {isStarred && <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" aria-label="Important" />}
                       {msg.edited && !msg.deleted && <span>{t.edited}</span>}
                       <span>{formatMessageTime(msg.createdAt, lang)}</span>
                       {(() => {
@@ -976,9 +1343,76 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </div>
                   </div>
 
+                  {/* Emoji reaction counts */}
+                  {!msg.deleted && reactionEntries.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 mt-1 px-1">
+                      {reactionEntries.map(([emoji, uids]) => {
+                        const reacted = uids.includes(currentUser.uid);
+                        return (
+                          <button
+                            key={`${msg.id}-r-${emoji}`}
+                            type="button"
+                            onClick={() =>
+                              void toggleMessageReaction(
+                                conversation.id,
+                                msg.id,
+                                emoji,
+                                currentUser.uid,
+                                msg.reactions
+                              )
+                            }
+                            className={`px-2 py-0.5 rounded-full text-xs inline-flex items-center gap-1 border transition-colors ${
+                              reacted
+                                ? 'bg-indigo-100 dark:bg-violet-900/60 border-violet-400 text-blue-900 dark:text-violet-200 font-semibold'
+                                : 'bg-white/90 dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            <span>{emoji}</span>
+                            <span className="text-[11px] font-mono tabular-nums">{uids.length}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Quick emoji reaction picker */}
+                  {!msg.deleted && reactionPickerMsgId === msg.id && (
+                    <div className="mt-1 px-2 py-1 rounded-full bg-white dark:bg-slate-800 border border-indigo-200 dark:border-slate-700 shadow-lg flex items-center gap-1 z-10 animate-sow-in">
+                      {REACTION_EMOJIS.map((emoji) => (
+                        <button
+                          key={`${msg.id}-pick-${emoji}`}
+                          type="button"
+                          onClick={() => {
+                            setReactionPickerMsgId(null);
+                            void toggleMessageReaction(
+                              conversation.id,
+                              msg.id,
+                              emoji,
+                              currentUser.uid,
+                              msg.reactions
+                            );
+                          }}
+                          className="w-7 h-7 rounded-full hover:bg-indigo-50 dark:hover:bg-slate-700 text-base flex items-center justify-center transition-transform hover:scale-110"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Action bar on hover / mobile touch */}
                   {!msg.deleted && (
-                    <div className="flex items-center gap-1 mt-1 opacity-80 sm:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity px-1">
+                    <div className="flex items-center gap-0.5 mt-1 opacity-80 sm:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity px-1 sow-no-callout">
+                      <button
+                        type="button"
+                        aria-label="Réagir"
+                        onClick={() =>
+                          setReactionPickerMsgId((prev) => (prev === msg.id ? null : msg.id))
+                        }
+                        className="p-1 rounded-md text-slate-400 hover:text-violet-600 dark:hover:text-violet-300 hover:bg-slate-200/60 dark:hover:bg-slate-800"
+                      >
+                        <SmilePlus className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         aria-label={t.reply}
@@ -994,6 +1428,31 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800"
                       >
                         <Forward className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={isStarred ? 'Retirer des importants' : 'Marquer important'}
+                        onClick={() =>
+                          setStarredIds(toggleStarredMessageId(currentUser.uid, conversation.id, msg.id))
+                        }
+                        className={`p-1 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 ${
+                          isStarred ? 'text-amber-500' : 'text-slate-400 hover:text-amber-500'
+                        }`}
+                      >
+                        <Star className={`w-3.5 h-3.5 ${isStarred ? 'fill-amber-500' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={isPinned ? 'Désépingler' : 'Épingler'}
+                        onClick={() => {
+                          if (isPinned) void unpinConversationMessage(conversation.id);
+                          else void pinConversationMessage(conversation.id, msg, currentUser.uid);
+                        }}
+                        className={`p-1 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 ${
+                          isPinned ? 'text-violet-600 dark:text-violet-300' : 'text-slate-400 hover:text-violet-600'
+                        }`}
+                      >
+                        {isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
                       </button>
                       <button
                         type="button"
@@ -1047,6 +1506,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         {/* Composer */}
         <div className="sow-panel border-t border-indigo-200/70 dark:border-indigo-900/60 px-3 sm:px-4 py-3 shrink-0 pb-safe">
+          {uploadPct !== null && (
+            <div className="mb-2 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60">
+              <div className="flex items-center justify-between text-[11px] font-medium text-blue-900 dark:text-violet-200 mb-1">
+                <span>Envoi du média en cours…</span>
+                <span className="font-mono tabular-nums">{uploadPct}%</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-indigo-200/70 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-blue-700 to-violet-600 transition-all duration-150"
+                  style={{ width: `${uploadPct}%` }}
+                />
+              </div>
+            </div>
+          )}
           {fileError && (
             <p className="text-xs text-red-700 dark:text-red-400 mb-2 flex items-center justify-between">
               <span>{fileError}</span>
@@ -1131,6 +1604,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </div>
             </div>
           ) : (
+            <>
+            {pendingOfflineCount > 0 && (
+              <div className="mb-2 px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-[11px] font-medium text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+                <span>
+                  {pendingOfflineCount} message{pendingOfflineCount > 1 ? 's' : ''} en attente (envoi auto dès le retour de la connexion)
+                </span>
+              </div>
+            )}
+            {mentionMatch && mentionSuggestions.length > 0 && (
+              <div className="mb-2 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-slate-700 shadow-lg overflow-hidden">
+                {mentionSuggestions.map((u) => (
+                  <button
+                    key={u.uid}
+                    type="button"
+                    onClick={() => handleSelectMention(u)}
+                    className="w-full px-3 py-2 flex items-center gap-2.5 text-start hover:bg-indigo-50 dark:hover:bg-slate-700/70 transition-colors"
+                  >
+                    <Avatar name={u.fullName} src={u.photoUrl} size="xs" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{u.fullName}</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">@{u.username}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
             <form onSubmit={handleSend} className="flex items-center gap-1.5 sm:gap-2">
               <input
                 ref={fileInputRef}
@@ -1156,9 +1655,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <Paperclip className="w-5 h-5" />
               </button>
               <input
+                ref={inputRef}
                 type="text"
                 value={text}
-                onChange={(e) => handleInputChange(e.target.value)}
+                onChange={(e) => handleInputChange(e.target.value, e.target.selectionStart ?? undefined)}
                 placeholder={t.typeMessage}
                 aria-label={t.typeMessage}
                 className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900/25 dark:focus:ring-violet-500/35"
@@ -1183,6 +1683,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </button>
               )}
             </form>
+            </>
           )}
         </div>
       </div>
@@ -1589,6 +2090,42 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* Fullscreen Photo Lightbox */}
+      {zoomPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/92 backdrop-blur-sm flex flex-col items-center justify-center p-4"
+          onClick={() => setZoomPhoto(null)}
+        >
+          <div
+            className="w-full max-w-2xl flex items-center justify-between mb-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => handleDownloadMedia(zoomPhoto.url, zoomPhoto.name)}
+              className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Download className="w-4 h-4" />
+              <span>{t.download}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomPhoto(null)}
+              aria-label={t.close}
+              className="p-2 rounded-full bg-white/15 hover:bg-white/25 text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <img
+            src={zoomPhoto.url}
+            alt={zoomPhoto.name}
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[82vh] max-w-full rounded-2xl object-contain shadow-2xl"
+          />
         </div>
       )}
     </div>

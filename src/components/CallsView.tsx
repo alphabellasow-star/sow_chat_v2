@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bluetooth,
   Check,
+  Flashlight,
   Headphones,
   Maximize2,
   Mic,
@@ -56,6 +57,17 @@ import {
   type CallControlAction,
   type CallQualityInfo,
 } from '../utils/installAndCallHelpers';
+import {
+  computeLuminanceAverage,
+  getAdaptiveVideoParams,
+  getAudioBitrateBps,
+  loadTurboSettings,
+  recordDataUsage,
+  saveTurboSettings,
+  shouldAutoEnableNightBoost,
+  type NightModeSetting,
+  type VideoQualityMode,
+} from '../utils/turboAndData';
 import { Avatar } from './Avatar';
 
 interface AudioOutputOption {
@@ -83,20 +95,49 @@ async function fetchIceServers(): Promise<{ iceServers: RTCIceServer[]; hasTurn:
   return { iceServers: RESILIENT_INTERNATIONAL_STUN_SERVERS, hasTurn: false };
 }
 
-function tuneVideoSender(sender: RTCRtpSender | null) {
+function tuneVideoSender(sender: RTCRtpSender | null, maxBitrate = 950_000, maxFramerate = 26, scaleDown = 1.0) {
   if (!sender) return;
   try {
     const params = sender.getParameters();
     if (params.encodings && params.encodings.length > 0) {
-      params.encodings[0].maxBitrate = 1_800_000;
-      params.encodings[0].maxFramerate = 30;
+      params.encodings[0].maxBitrate = maxBitrate;
+      params.encodings[0].maxFramerate = maxFramerate;
+      if (scaleDown >= 1) {
+        params.encodings[0].scaleResolutionDownBy = scaleDown;
+      }
     }
     if ('degradationPreference' in params) {
-      params.degradationPreference = 'maintain-resolution';
+      params.degradationPreference = maxBitrate <= 450_000 ? 'maintain-framerate' : 'maintain-resolution';
     }
     void sender.setParameters(params).catch(() => undefined);
   } catch {
     // Ignore unsupported video encoding hints
+  }
+}
+
+function tuneAudioSenderBitrate(pc: RTCPeerConnection | null, targetBps: number) {
+  if (!pc) return;
+  try {
+    pc.getSenders().forEach((sender) => {
+      if (sender.track?.kind !== 'audio') return;
+      const params = sender.getParameters();
+      if (params.encodings && params.encodings.length > 0 && params.encodings[0].maxBitrate !== targetBps) {
+        params.encodings[0].maxBitrate = targetBps;
+        void sender.setParameters(params).catch(() => undefined);
+      }
+    });
+  } catch {
+    // Ignore unsupported audio bitrate hints
+  }
+}
+
+function checkTrackSupportsTorch(track: MediaStreamTrack | null): boolean {
+  if (!track || typeof track.getCapabilities !== 'function') return false;
+  try {
+    const caps = track.getCapabilities() as { torch?: boolean };
+    return Boolean(caps.torch);
+  } catch {
+    return false;
   }
 }
 
@@ -109,8 +150,12 @@ async function applyCameraLowLightHint(track: MediaStreamTrack | null, enabled: 
       exposureMode?: string[];
       exposureCompensation?: { max?: number; min?: number };
       whiteBalanceMode?: string[];
+      focusMode?: string[];
     };
     const advanced: Record<string, unknown> = {};
+    if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+      advanced.focusMode = 'continuous';
+    }
     if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
       advanced.exposureMode = 'continuous';
     }
@@ -125,7 +170,7 @@ async function applyCameraLowLightHint(track: MediaStreamTrack | null, enabled: 
       await track.applyConstraints({ advanced: [advanced as MediaTrackConstraintSet] });
     }
   } catch {
-    // Hardware exposure hints are optional enhancements
+    // Hardware exposure/focus hints are optional enhancements
   }
 }
 
@@ -478,7 +523,13 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
   const [camOff, setCamOff] = useState(call.type === 'audio');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [screenSharing, setScreenSharing] = useState(false);
-  const [nightBoost, setNightBoost] = useState(false);
+  const initialTurbo = loadTurboSettings(currentUser.uid);
+  const [nightModeSetting, setNightModeSetting] = useState<NightModeSetting>(initialTurbo.nightModeSetting);
+  const [nightBoost, setNightBoost] = useState(initialTurbo.nightModeSetting === 'boost');
+  const [videoQualityMode, setVideoQualityMode] = useState<VideoQualityMode>(initialTurbo.videoQualityMode);
+  const [audioEconomyMode] = useState<boolean>(initialTurbo.audioEconomyMode);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchEnabled, setTorchEnabled] = useState(false);
   const [fillLight, setFillLight] = useState(false);
   const [hasTurnRelay, setHasTurnRelay] = useState(true);
   const [slowConnect, setSlowConnect] = useState(false);
@@ -529,6 +580,7 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
   const isNegotiatingRef = useRef(false);
   const pendingIceRestartRef = useRef(false);
   const lastPacketsRef = useRef<{ lost: number; received: number } | null>(null);
+  const lastCallBytesRef = useRef<number | null>(null);
   const closedRef = useRef(false);
 
   const showNotice = useCallback((msg: string) => {
@@ -996,6 +1048,7 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
       const vt = stream.getVideoTracks()[0];
       if (vt) {
         localVideoTrackRef.current = vt;
+        setTorchSupported(checkTrackSupportsTorch(vt));
         void applyCameraLowLightHint(vt, nightBoost);
       }
       if (localVideoRef.current && call.type === 'video' && vt) {
@@ -1119,9 +1172,12 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
     return () => window.clearInterval(id);
   }, [muted, onHold, peerOnHold, speakerMuted]);
 
-  // Live connection quality polling via getStats()
+  // Live connection quality polling + adaptive bitrate + real byte metering via getStats()
   useEffect(() => {
     if (!connected && status !== 'active') return;
+    lastCallBytesRef.current = null;
+    const callDataCategory = call.type === 'video' ? 'videoCalls' : 'audioCalls';
+
     const id = window.setInterval(() => {
       const pc = pcRef.current;
       if (!pc) return;
@@ -1131,6 +1187,7 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
           let rttMs: number | null = null;
           let lost = 0;
           let received = 0;
+          let totalBytes = 0;
           stats.forEach((report) => {
             if (
               report.type === 'candidate-pair' &&
@@ -1147,6 +1204,12 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
               lost += Number((report as RTCInboundRtpStreamStats).packetsLost || 0);
               received += Number((report as RTCInboundRtpStreamStats).packetsReceived || 0);
             }
+            if (report.type === 'inbound-rtp') {
+              totalBytes += Number((report as RTCInboundRtpStreamStats).bytesReceived || 0);
+            }
+            if (report.type === 'outbound-rtp') {
+              totalBytes += Number((report as RTCOutboundRtpStreamStats).bytesSent || 0);
+            }
           });
           let lossPct: number | null = null;
           if (lastPacketsRef.current) {
@@ -1157,11 +1220,102 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
           }
           lastPacketsRef.current = { lost, received };
           setQuality(formatCallQuality(rttMs, lossPct));
+
+          // Real call data usage metering (bytesSent + bytesReceived delta)
+          if (totalBytes > 0) {
+            if (lastCallBytesRef.current !== null && totalBytes > lastCallBytesRef.current) {
+              const delta = totalBytes - lastCallBytesRef.current;
+              recordDataUsage(callDataCategory, delta);
+            }
+            lastCallBytesRef.current = totalBytes;
+          }
+
+          // Adaptive Opus audio bitrate & intelligent video quality
+          const audioBps = getAudioBitrateBps(audioEconomyMode, rttMs, lossPct);
+          tuneAudioSenderBitrate(pc, audioBps);
+          if (videoSenderRef.current && !camOff) {
+            const videoPlan = getAdaptiveVideoParams(videoQualityMode, rttMs, lossPct);
+            tuneVideoSender(
+              videoSenderRef.current,
+              videoPlan.maxBitrate,
+              videoPlan.maxFramerate,
+              videoPlan.scaleResolutionDownBy
+            );
+          }
         })
         .catch(() => undefined);
     }, 3000);
     return () => window.clearInterval(id);
-  }, [connected, status]);
+  }, [audioEconomyMode, call.type, camOff, connected, status, videoQualityMode]);
+
+  // Automatic SowChat Night Mode luminance sampling (tiny 32x24 offscreen canvas)
+  useEffect(() => {
+    if (nightModeSetting !== 'auto' || camOff || status !== 'active') return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 24;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    const id = window.setInterval(() => {
+      const video = localVideoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+      try {
+        ctx.drawImage(video, 0, 0, 32, 24);
+        const frame = ctx.getImageData(0, 0, 32, 24).data;
+        const avgLum = computeLuminanceAverage(frame);
+        setNightBoost((prev) => {
+          const next = shouldAutoEnableNightBoost(avgLum, prev);
+          if (next !== prev) {
+            void applyCameraLowLightHint(localVideoTrackRef.current, next);
+          }
+          return next;
+        });
+      } catch {
+        // Ignore transient canvas sampling issues
+      }
+    }, 1800);
+    return () => window.clearInterval(id);
+  }, [camOff, nightModeSetting, status]);
+
+  // Detect Wi-Fi <-> 4G handoff / reconnect events and trigger fast ICE restart
+  useEffect(() => {
+    if (status !== 'active' || typeof window === 'undefined') return;
+    const onNetChange = () => {
+      if (navigator.onLine && pcRef.current && pcRef.current.iceConnectionState !== 'connected') {
+        void triggerIceRestart(false);
+      }
+    };
+    window.addEventListener('online', onNetChange);
+    const conn = (navigator as Navigator & { connection?: EventTarget }).connection;
+    conn?.addEventListener?.('change', onNetChange);
+    return () => {
+      window.removeEventListener('online', onNetChange);
+      conn?.removeEventListener?.('change', onNetChange);
+    };
+  }, [status]);
+
+  // Outgoing unanswered call timeout (45s) -> mark as missed automatically
+  useEffect(() => {
+    if (!isCaller || status !== 'ringing') return;
+    const timer = window.setTimeout(() => {
+      if (closedRef.current) return;
+      void updateCallRecord(call.id, { status: 'missed', durationSec: 0 });
+      if (call.conversationId) {
+        void sendMessage({
+          conversationId: call.conversationId,
+          senderId: currentUser.uid,
+          senderName: currentUser.fullName,
+          type: 'system',
+          text: call.type === 'video' ? 'Appel vidéo manqué' : 'Appel audio manqué',
+        }).catch(() => undefined);
+      }
+      setStatus('missed');
+      showNotice('Aucune réponse — appel manqué');
+      window.setTimeout(() => closeOnce(), 900);
+    }, 45_000);
+    return () => window.clearTimeout(timer);
+  }, [call.conversationId, call.id, call.type, currentUser.fullName, currentUser.uid, isCaller, status]);
 
   // Rebind local preview when camera toggles back on or minimized changes
   useEffect(() => {
@@ -1472,13 +1626,47 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
     }
   };
 
-  const toggleNightBoost = () => {
+  const applyNightModeSetting = (mode: NightModeSetting) => {
     unlockAudioPlayback();
-    setShowMoreSheet(false);
-    const next = !nightBoost;
-    setNightBoost(next);
-    void applyCameraLowLightHint(localVideoTrackRef.current, next);
-    showNotice(next ? 'Mode nuit activé (image éclaircie)' : 'Mode nuit désactivé');
+    setNightModeSetting(mode);
+    const saved = loadTurboSettings(currentUser.uid);
+    saveTurboSettings(currentUser.uid, { ...saved, nightModeSetting: mode });
+    if (mode === 'boost') {
+      setNightBoost(true);
+      void applyCameraLowLightHint(localVideoTrackRef.current, true);
+      showNotice('Mode nuit : Clair');
+    } else if (mode === 'normal') {
+      setNightBoost(false);
+      void applyCameraLowLightHint(localVideoTrackRef.current, false);
+      showNotice('Mode nuit : Normal');
+    } else {
+      showNotice('Mode nuit : Auto');
+    }
+  };
+
+  const applyVideoQualityMode = (mode: VideoQualityMode) => {
+    unlockAudioPlayback();
+    setVideoQualityMode(mode);
+    const saved = loadTurboSettings(currentUser.uid);
+    saveTurboSettings(currentUser.uid, { ...saved, videoQualityMode: mode });
+    const plan = getAdaptiveVideoParams(mode, null, null);
+    if (videoSenderRef.current) {
+      tuneVideoSender(videoSenderRef.current, plan.maxBitrate, plan.maxFramerate, plan.scaleResolutionDownBy);
+    }
+    showNotice(mode === 'economy' ? 'Vidéo : Éco' : mode === 'high' ? 'Vidéo : HD' : 'Vidéo : Normale');
+  };
+
+  const toggleTorch = async () => {
+    const track = localVideoTrackRef.current;
+    if (!track || !torchSupported) return;
+    const next = !torchEnabled;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] });
+      setTorchEnabled(next);
+      showNotice(next ? 'Flash activé' : 'Flash désactivé');
+    } catch {
+      showNotice('Flash non disponible sur cette caméra.');
+    }
   };
 
   const toggleFillLight = () => {
@@ -1512,10 +1700,13 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
       if (!newTrack) return;
       const oldTrack = localVideoTrackRef.current;
       localVideoTrackRef.current = newTrack;
+      setTorchEnabled(false);
+      setTorchSupported(checkTrackSupportsTorch(newTrack));
       void applyCameraLowLightHint(newTrack, nightBoost);
       if (videoSenderRef.current) {
         await videoSenderRef.current.replaceTrack(newTrack);
-        tuneVideoSender(videoSenderRef.current);
+        const plan = getAdaptiveVideoParams(videoQualityMode, null, null);
+        tuneVideoSender(videoSenderRef.current, plan.maxBitrate, plan.maxFramerate, plan.scaleResolutionDownBy);
       }
       oldTrack?.stop();
       setFacingMode(nextFacing);
@@ -1708,7 +1899,7 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
               <h2 className="font-display font-bold text-xl sm:text-2xl truncate">{peerName}</h2>
               <p className="text-sm font-mono tabular-nums text-slate-300 mt-0.5">{statusText}</p>
               {status === 'active' && (
-                <p className={`text-[11px] font-medium inline-flex items-center gap-1 mt-1 ${qualityColorClass}`}>
+                <p className={`text-[11px] font-medium inline-flex items-center gap-1.5 mt-1 ${qualityColorClass}`}>
                   <Signal className="w-3 h-3" />
                   <span>{reconnecting ? 'Reconnexion…' : quality.label}</span>
                 </p>
@@ -1749,8 +1940,15 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
           )}
 
           {slowConnect && !connected && status === 'active' && !hasTurnRelay && (
-            <div className="mt-2 px-3.5 py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-[11px] text-amber-100 text-center max-w-sm z-20">
-              Connexion lente entre ces deux réseaux. Essayez en Wi-Fi ou ajoutez un relais TURN gratuit sur le serveur.
+            <div className="mt-2 px-3.5 py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-[11px] text-amber-100 text-center max-w-sm z-20 flex items-center justify-center gap-2">
+              <span>Connexion lente entre les deux réseaux…</span>
+              <button
+                type="button"
+                onClick={() => void triggerIceRestart(false)}
+                className="px-2 py-0.5 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold shrink-0"
+              >
+                Réessayer
+              </button>
             </div>
           )}
 
@@ -2043,16 +2241,74 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
                   <span>Retourner la caméra</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={toggleNightBoost}
-                  className={`w-full px-3.5 py-3 rounded-xl flex items-center gap-3 text-sm ${
-                    nightBoost ? 'bg-amber-500/25 border border-amber-400/50 text-amber-100' : 'bg-white/5 hover:bg-white/10'
-                  }`}
-                >
-                  <Moon className="w-4 h-4 text-amber-300" />
-                  <span>{nightBoost ? 'Désactiver le mode nuit' : 'Mode nuit (image plus claire)'}</span>
-                </button>
+                <div className="rounded-xl bg-white/5 border border-white/10 p-2.5 space-y-2">
+                  <p className="text-[11px] font-semibold text-amber-200 flex items-center gap-1.5">
+                    <Moon className="w-3.5 h-3.5" /> Mode nuit
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'boost', label: 'Clair' },
+                        { id: 'normal', label: 'Normal' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => applyNightModeSetting(opt.id)}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-colors ${
+                          nightModeSetting === opt.id
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-white/5 border border-white/10 p-2.5 space-y-2">
+                  <p className="text-[11px] font-semibold text-sky-200 flex items-center gap-1.5">
+                    <Video className="w-3.5 h-3.5" /> Qualité vidéo
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'economy', label: 'Éco' },
+                        { id: 'balanced', label: 'Normale' },
+                        { id: 'high', label: 'HD' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => applyVideoQualityMode(opt.id)}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-colors ${
+                          videoQualityMode === opt.id
+                            ? 'bg-sky-400 text-slate-950'
+                            : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {torchSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleTorch()}
+                    className={`w-full px-3.5 py-3 rounded-xl flex items-center gap-3 text-sm ${
+                      torchEnabled ? 'bg-yellow-400/25 border border-yellow-300/60 text-yellow-100' : 'bg-white/5 hover:bg-white/10'
+                    }`}
+                  >
+                    <Flashlight className="w-4 h-4 text-yellow-300" />
+                    <span>{torchEnabled ? 'Éteindre le flash' : 'Allumer le flash (nuit)'}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

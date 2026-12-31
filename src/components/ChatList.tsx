@@ -1,9 +1,36 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, MessageSquarePlus, Search, Shield, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  Bell,
+  BellOff,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Lock,
+  Mail,
+  MessageSquarePlus,
+  MoreVertical,
+  Pin,
+  PinOff,
+  Search,
+  Shield,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { Translations } from '../i18n/translations';
 import type { AnnouncementDoc, Conversation, SupportedLang, UserPublic } from '../types/sowchat';
 import { formatPresenceLabel } from '../utils/presence';
-import { filterActiveConversations } from '../utils/contactsAndCalls';
+import { isConversationUnread } from '../utils/chatFeatures';
+import { markConversationRead } from '../services/firestoreService';
+import {
+  filterActiveConversations,
+  loadChatPrefs,
+  partitionPinnedAndArchived,
+  saveChatPrefs,
+  toggleListId,
+  type ChatListPrefs,
+} from '../utils/contactsAndCalls';
 import { formatMessageTime, sortConversationsByRecent } from '../utils/validation';
 import { Avatar } from './Avatar';
 import { SowChatLogo } from './SowChatLogo';
@@ -44,6 +71,11 @@ export const ChatList: React.FC<ChatListProps> = ({
   onOpenSettings,
 }) => {
   const [query, setQuery] = useState('');
+  const [prefs, setPrefs] = useState<ChatListPrefs>(() => loadChatPrefs(currentUser.uid));
+  const [showArchived, setShowArchived] = useState(false);
+
+  // Full action menu on long-press (Pin, Archive, Unread, Mute, Delete)
+  const [actionConv, setActionConv] = useState<Conversation | null>(null);
   const [deletingConv, setDeletingConv] = useState<Conversation | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -51,6 +83,18 @@ export const ChatList: React.FC<ChatListProps> = ({
   const longPressTimerRef = useRef<number | null>(null);
   const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressedRef = useRef(false);
+
+  useEffect(() => {
+    setPrefs(loadChatPrefs(currentUser.uid));
+  }, [currentUser.uid]);
+
+  const updatePrefs = (updater: (prev: ChatListPrefs) => ChatListPrefs) => {
+    setPrefs((prev) => {
+      const next = updater(prev);
+      saveChatPrefs(currentUser.uid, next);
+      return next;
+    });
+  };
 
   const clearLongPress = () => {
     if (longPressTimerRef.current !== null) {
@@ -62,15 +106,24 @@ export const ChatList: React.FC<ChatListProps> = ({
 
   useEffect(() => clearLongPress, []);
 
+  const openActionMenu = (conv: Conversation) => {
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // ignore
+    }
+    setDeleteError('');
+    setActionConv(conv);
+  };
+
   const handlePointerDown = (conv: Conversation, e: React.PointerEvent) => {
     longPressedRef.current = false;
     clearLongPress();
     pressOriginRef.current = { x: e.clientX, y: e.clientY };
     longPressTimerRef.current = window.setTimeout(() => {
       longPressedRef.current = true;
-      setDeleteError('');
-      setDeletingConv(conv);
-    }, 480);
+      openActionMenu(conv);
+    }, 430);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -86,6 +139,12 @@ export const ChatList: React.FC<ChatListProps> = ({
     setDeleteError('');
     try {
       await onDeleteConversation(deletingConv);
+      updatePrefs((p) => ({
+        pinnedIds: p.pinnedIds.filter((id) => id !== deletingConv.id),
+        archivedIds: p.archivedIds.filter((id) => id !== deletingConv.id),
+        mutedIds: p.mutedIds.filter((id) => id !== deletingConv.id),
+        unreadIds: p.unreadIds.filter((id) => id !== deletingConv.id),
+      }));
       setDeletingConv(null);
     } catch {
       setDeleteError('Impossible de supprimer cette conversation pour le moment.');
@@ -96,27 +155,135 @@ export const ChatList: React.FC<ChatListProps> = ({
 
   // ONLY show conversations that actually contain at least one message.
   // App users remain strictly inside the "+" Contacts menu.
-  const sorted = useMemo(() => {
+  const { main: mainConversations, archived: archivedConversations } = useMemo(() => {
     const active = filterActiveConversations(conversations);
     const base = sortConversationsByRecent(active);
     const needle = query.trim().toLowerCase();
-    if (!needle) return base;
-    return base.filter((c) => {
-      const otherUid = c.participantIds.find((id) => id !== currentUser.uid) || '';
-      const other = usersById[otherUid];
-      const title = c.type === 'group' ? c.title || '' : other?.fullName || '';
-      const preview = c.lastMessageText || '';
-      return title.toLowerCase().includes(needle) || preview.toLowerCase().includes(needle);
-    });
-  }, [conversations, query, currentUser.uid, usersById]);
+    const filtered = !needle
+      ? base
+      : base.filter((c) => {
+          const otherUid = c.participantIds.find((id) => id !== currentUser.uid) || '';
+          const other = usersById[otherUid];
+          const title = c.type === 'group' ? c.title || '' : other?.fullName || '';
+          const preview = c.lastMessageText || '';
+          return title.toLowerCase().includes(needle) || preview.toLowerCase().includes(needle);
+        });
+    return partitionPinnedAndArchived(filtered, prefs);
+  }, [conversations, query, currentUser.uid, usersById, prefs]);
 
   const latestAnnouncement = announcements.find((a) => a.published);
 
-  const deletingLabel = deletingConv
-    ? deletingConv.type === 'group'
-      ? deletingConv.title || 'ce groupe'
-      : usersById[deletingConv.participantIds.find((id) => id !== currentUser.uid) || '']?.fullName || 'ce contact'
-    : '';
+  const getConvLabel = (conv: Conversation | null): string => {
+    if (!conv) return '';
+    return conv.type === 'group'
+      ? conv.title || 'ce groupe'
+      : usersById[conv.participantIds.find((id) => id !== currentUser.uid) || '']?.fullName || 'ce contact';
+  };
+
+  const renderConversationRow = (conv: Conversation) => {
+    const isGroup = conv.type === 'group';
+    const otherUid = conv.participantIds.find((id) => id !== currentUser.uid) || '';
+    const other = usersById[otherUid];
+    const displayName = isGroup ? conv.title || 'Groupe' : other?.fullName || 'Utilisateur SowChat';
+    const displayPhoto = isGroup ? conv.photoUrl : other?.photoUrl;
+    const isActive = conv.id === activeConversationId;
+    const timeStr = formatMessageTime(conv.lastMessageAt || conv.updatedAt, lang);
+    const presence = !isGroup ? formatPresenceLabel(other, lang) : null;
+
+    const isPinned = prefs.pinnedIds.includes(conv.id);
+    const isMuted = prefs.mutedIds.includes(conv.id);
+    const isUnread = isConversationUnread(conv, currentUser.uid, prefs.unreadIds);
+
+    return (
+      <li
+        key={conv.id}
+        onPointerDown={(e) => handlePointerDown(conv, e)}
+        onPointerMove={handlePointerMove}
+        onPointerUp={clearLongPress}
+        onPointerCancel={clearLongPress}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          clearLongPress();
+          openActionMenu(conv);
+        }}
+        className="group relative sow-no-callout touch-pan-y"
+      >
+        <button
+          type="button"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onClick={() => {
+            if (longPressedRef.current) {
+              longPressedRef.current = false;
+              return;
+            }
+            if (prefs.unreadIds.includes(conv.id)) {
+              updatePrefs((p) => ({ ...p, unreadIds: p.unreadIds.filter((id) => id !== conv.id) }));
+            }
+            if (Array.isArray(conv.unreadBy) && conv.unreadBy.includes(currentUser.uid)) {
+              void markConversationRead(conv.id, currentUser.uid);
+            }
+            onSelectConversation(conv);
+          }}
+          className={`w-full px-3 py-3 rounded-xl flex items-center gap-3 text-start transition-colors min-h-[64px] sow-no-callout ${
+            isActive
+              ? 'bg-gradient-to-r from-blue-600/15 to-violet-600/15 dark:from-blue-500/20 dark:to-violet-500/25 border border-indigo-200/80 dark:border-indigo-700/50'
+              : 'hover:bg-white/70 dark:hover:bg-slate-800/60 border border-transparent'
+          }`}
+        >
+          <Avatar name={displayName} src={displayPhoto} size="md" online={Boolean(presence?.online)} />
+          <div className="flex-1 min-w-0 pr-7">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-semibold text-sm text-slate-900 dark:text-white truncate inline-flex items-center gap-1.5">
+                {displayName}
+                {conv.closed && <Lock className="w-3 h-3 text-slate-400 shrink-0" />}
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0 inline-flex items-center gap-1">
+                {isPinned && <Pin className="w-3 h-3 text-violet-500" />}
+                {isMuted && <BellOff className="w-3 h-3 text-slate-400" />}
+                {timeStr}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 mt-0.5">
+              <p
+                className={`text-xs truncate ${
+                  isUnread ? 'font-semibold text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {conv.lastMessageText || presence?.text || ''}
+              </p>
+              {isUnread && (
+                <span className="w-2.5 h-2.5 rounded-full bg-violet-600 shrink-0" aria-label="Non lu" />
+              )}
+            </div>
+          </div>
+        </button>
+        <button
+          type="button"
+          aria-label="Options de la conversation"
+          title="Options de la conversation"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            openActionMenu(conv);
+          }}
+          className="absolute right-2 bottom-2.5 p-1.5 rounded-lg text-slate-400 hover:text-blue-700 dark:hover:text-violet-300 hover:bg-indigo-50 dark:hover:bg-slate-800 transition-colors"
+        >
+          <MoreVertical className="w-3.5 h-3.5" />
+        </button>
+      </li>
+    );
+  };
+
+  const actionIsPinned = actionConv ? prefs.pinnedIds.includes(actionConv.id) : false;
+  const actionIsArchived = actionConv ? prefs.archivedIds.includes(actionConv.id) : false;
+  const actionIsMuted = actionConv ? prefs.mutedIds.includes(actionConv.id) : false;
+  const actionIsUnread = actionConv
+    ? isConversationUnread(actionConv, currentUser.uid, prefs.unreadIds)
+    : false;
 
   return (
     <div className="flex flex-col h-full sow-panel border-r border-indigo-200/70 dark:border-indigo-900/60">
@@ -216,9 +383,30 @@ export const ChatList: React.FC<ChatListProps> = ({
         </div>
       )}
 
-      {/* Active Conversations Only */}
-      <div className="flex-1 overflow-y-auto px-2 pb-40 lg:pb-32">
-        {sorted.length === 0 ? (
+      {/* Active Conversations + Archived drawer */}
+      <div className="flex-1 overflow-y-auto px-2 pb-40 lg:pb-32 sow-no-callout">
+        {archivedConversations.length > 0 && (
+          <div className="mb-1.5">
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              className="w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-xs font-semibold text-indigo-800 dark:text-violet-300 hover:bg-indigo-50/70 dark:hover:bg-slate-800/60"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Archive className="w-4 h-4" />
+                <span>Discussions archivées ({archivedConversations.length})</span>
+              </span>
+              {showArchived ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+            </button>
+            {showArchived && (
+              <ul className="space-y-0.5 pl-1 border-l-2 border-indigo-200/70 dark:border-indigo-800/60 ml-3 mt-1">
+                {archivedConversations.map(renderConversationRow)}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {mainConversations.length === 0 && archivedConversations.length === 0 ? (
           <div className="px-6 pt-12 pb-6 text-center space-y-2">
             <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
               {t.noConversations}
@@ -228,99 +416,156 @@ export const ChatList: React.FC<ChatListProps> = ({
             </p>
           </div>
         ) : (
-          <ul className="space-y-0.5">
-            {sorted.map((conv) => {
-              const isGroup = conv.type === 'group';
-              const otherUid = conv.participantIds.find((id) => id !== currentUser.uid) || '';
-              const other = usersById[otherUid];
-              const displayName = isGroup ? conv.title || 'Groupe' : other?.fullName || 'Utilisateur SowChat';
-              const displayPhoto = isGroup ? conv.photoUrl : other?.photoUrl;
-              const isActive = conv.id === activeConversationId;
-              const timeStr = formatMessageTime(conv.lastMessageAt || conv.updatedAt, lang);
-              const presence = !isGroup ? formatPresenceLabel(other, lang) : null;
-
-              return (
-                <li
-                  key={conv.id}
-                  onPointerDown={(e) => handlePointerDown(conv, e)}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={clearLongPress}
-                  onPointerCancel={clearLongPress}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    clearLongPress();
-                    setDeleteError('');
-                    setDeletingConv(conv);
-                  }}
-                  className="group relative select-none touch-pan-y"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (longPressedRef.current) {
-                        longPressedRef.current = false;
-                        return;
-                      }
-                      onSelectConversation(conv);
-                    }}
-                    className={`w-full px-3 py-3 rounded-xl flex items-center gap-3 text-start transition-colors min-h-[64px] ${
-                      isActive
-                        ? 'bg-gradient-to-r from-blue-600/15 to-violet-600/15 dark:from-blue-500/20 dark:to-violet-500/25 border border-indigo-200/80 dark:border-indigo-700/50'
-                        : 'hover:bg-white/70 dark:hover:bg-slate-800/60 border border-transparent'
-                    }`}
-                  >
-                    <Avatar name={displayName} src={displayPhoto} size="md" online={Boolean(presence?.online)} />
-                    <div className="flex-1 min-w-0 pr-6">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="font-semibold text-sm text-slate-900 dark:text-white truncate inline-flex items-center gap-1.5">
-                          {displayName}
-                          {conv.closed && <Lock className="w-3 h-3 text-slate-400 shrink-0" />}
-                        </span>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
-                          {timeStr}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {conv.lastMessageText || presence?.text || ''}
-                      </p>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Supprimer la conversation"
-                    title="Supprimer la conversation"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeleteError('');
-                      setDeletingConv(conv);
-                    }}
-                    className="absolute right-2.5 bottom-2.5 p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <ul className="space-y-0.5">{mainConversations.map(renderConversationRow)}</ul>
         )}
       </div>
 
-      {/* Long-press Delete Conversation Confirmation Modal */}
+      {/* Long-press Conversation Action Sheet (Pin / Archive / Unread / Mute / Delete) */}
+      {actionConv && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 sow-no-callout"
+          onClick={() => setActionConv(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-slate-800 rounded-3xl p-4 shadow-2xl space-y-1.5 sow-no-callout animate-sow-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+              <div className="min-w-0">
+                <p className="font-display font-bold text-sm text-slate-900 dark:text-white truncate">
+                  {getConvLabel(actionConv)}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Options de la discussion
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionConv(null)}
+                aria-label={t.close}
+                className="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const target = actionConv;
+                updatePrefs((p) => ({
+                  ...p,
+                  pinnedIds: toggleListId(p.pinnedIds, target.id),
+                  archivedIds: p.archivedIds.filter((id) => id !== target.id),
+                }));
+                setActionConv(null);
+              }}
+              className="w-full px-3.5 py-3 rounded-xl hover:bg-indigo-50/80 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+            >
+              {actionIsPinned ? (
+                <PinOff className="w-4 h-4 text-violet-600" />
+              ) : (
+                <Pin className="w-4 h-4 text-violet-600" />
+              )}
+              <span>{actionIsPinned ? 'Désépingler la discussion' : 'Épingler en haut'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const target = actionConv;
+                updatePrefs((p) => ({
+                  ...p,
+                  archivedIds: toggleListId(p.archivedIds, target.id),
+                  pinnedIds: p.pinnedIds.filter((id) => id !== target.id),
+                }));
+                setActionConv(null);
+              }}
+              className="w-full px-3.5 py-3 rounded-xl hover:bg-indigo-50/80 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+            >
+              {actionIsArchived ? (
+                <ArchiveRestore className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+              ) : (
+                <Archive className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+              )}
+              <span>{actionIsArchived ? 'Sortir des archives' : 'Archiver la discussion'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const target = actionConv;
+                if (actionIsUnread) {
+                  updatePrefs((p) => ({ ...p, unreadIds: p.unreadIds.filter((id) => id !== target.id) }));
+                  if (Array.isArray(target.unreadBy) && target.unreadBy.includes(currentUser.uid)) {
+                    void markConversationRead(target.id, currentUser.uid);
+                  }
+                } else {
+                  updatePrefs((p) => ({ ...p, unreadIds: toggleListId(p.unreadIds, target.id) }));
+                }
+                setActionConv(null);
+              }}
+              className="w-full px-3.5 py-3 rounded-xl hover:bg-indigo-50/80 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+            >
+              {actionIsUnread ? (
+                <Check className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <Mail className="w-4 h-4 text-emerald-600" />
+              )}
+              <span>{actionIsUnread ? 'Marquer comme lu' : 'Marquer comme non lu'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const target = actionConv;
+                updatePrefs((p) => ({ ...p, mutedIds: toggleListId(p.mutedIds, target.id) }));
+                setActionConv(null);
+              }}
+              className="w-full px-3.5 py-3 rounded-xl hover:bg-indigo-50/80 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+            >
+              {actionIsMuted ? (
+                <Bell className="w-4 h-4 text-amber-600" />
+              ) : (
+                <BellOff className="w-4 h-4 text-amber-600" />
+              )}
+              <span>{actionIsMuted ? 'Réactiver les notifications' : 'Mettre en silencieux'}</span>
+            </button>
+
+            <div className="pt-1 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionConv;
+                  setActionConv(null);
+                  setDeleteError('');
+                  setDeletingConv(target);
+                }}
+                className="w-full px-3.5 py-3 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-3 text-sm font-semibold text-rose-600 dark:text-rose-400"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Supprimer la conversation</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Conversation Modal */}
       {deletingConv && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 sow-no-callout"
           onClick={() => !deleteBusy && setDeletingConv(null)}
         >
           <div
-            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-2xl space-y-3"
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-2xl space-y-3 sow-no-callout animate-sow-in"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-display font-bold text-base text-slate-900 dark:text-white">
               Supprimer la conversation ?
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Tous les messages avec <strong className="text-slate-800 dark:text-slate-200">{deletingLabel}</strong> seront supprimés définitivement. Ce contact restera disponible dans le menu <strong className="text-slate-800 dark:text-slate-200">+ Contacts</strong>.
+              Tous les messages avec <strong className="text-slate-800 dark:text-slate-200">{getConvLabel(deletingConv)}</strong> seront supprimés définitivement. Ce contact restera disponible dans <strong className="text-slate-800 dark:text-slate-200">+ Contacts</strong>.
             </p>
             {deleteError && (
               <p className="text-xs text-rose-600 dark:text-rose-400">{deleteError}</p>

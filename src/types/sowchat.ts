@@ -80,6 +80,11 @@ export interface Conversation {
   lastMessageType?: MessageType;
   lastSenderId?: string;
   lastMessageAt?: Timestamp | Date | string;
+  unreadBy?: string[];
+  pinnedMessageId?: string;
+  pinnedMessageText?: string;
+  pinnedMessageSender?: string;
+  pinnedBy?: string;
   createdBy: string;
   createdAt: Timestamp | Date | string;
   updatedAt: Timestamp | Date | string;
@@ -101,6 +106,7 @@ export interface ChatMessage {
   mediaMime?: string;
   mediaSize?: number;
   durationSec?: number;
+  reactions?: Record<string, string[]>;
   edited: boolean;
   deleted: boolean;
   readBy: string[];
@@ -150,7 +156,10 @@ export interface StatusPost {
   content?: string;
   bgGradient?: string;
   mediaUrl?: string;
+  clipStartSec?: number;
+  clipEndSec?: number;
   visibility: StatusVisibility;
+  allowedViewerIds?: string[];
   expiresAt: Timestamp | Date | string;
   viewCount: number;
   createdAt: Timestamp | Date | string;

@@ -19,6 +19,7 @@ import {
   buildInternalHandle,
   MAX_STATUS_VIDEO_SECONDS,
   validateStatusVideoDuration,
+  normalizeStatusClipRange,
   isValidHttpsVideoUrl,
 } from './validation';
 import {
@@ -58,25 +59,33 @@ test('checkPasswordStrength scores accurately', () => {
   assert.equal(strong.score, 4);
 });
 
-test('validateAttachmentFile blocks dangerous executables and scripts', () => {
+test('validateAttachmentFile blocks dangerous executables and supports large 50+ Mo media files up to 80 Mo', () => {
   assert.equal(validateAttachmentFile('malware.exe', 1024).ok, false);
   assert.equal(validateAttachmentFile('payload.sh', 512).ok, false);
   assert.equal(validateAttachmentFile('xss.svg', 512).ok, false);
   assert.equal(validateAttachmentFile('report.pdf', 120_000).ok, true);
   assert.equal(validateAttachmentFile('photo.jpg', 800_000).category, 'image');
-  assert.equal(validateAttachmentFile('huge.pdf', 2 * 1024 * 1024).error, 'file_too_large');
+  assert.equal(validateAttachmentFile('clip.mp4', 50 * 1024 * 1024).ok, true);
+  assert.equal(validateAttachmentFile('huge.pdf', 2 * 1024 * 1024).ok, true);
+  assert.equal(validateAttachmentFile('huge.pdf', 90 * 1024 * 1024).error, 'file_too_large');
 });
 
-test('getSafeMediaUrl blocks javascript and unsafe data URIs', () => {
+test('getSafeMediaUrl blocks javascript, unsafe data URIs, traversal, and accepts /api/media files', () => {
   assert.equal(getSafeMediaUrl('javascript:alert(1)'), null);
   assert.equal(getSafeMediaUrl('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(getSafeMediaUrl('/api/media/../secret.txt'), null);
+  assert.equal(
+    getSafeMediaUrl('/api/media/550e8400-e29b-41d4-a716-446655440000.mp4'),
+    '/api/media/550e8400-e29b-41d4-a716-446655440000.mp4'
+  );
   assert.equal(getSafeMediaUrl('https://sowchat.app/a.png'), 'https://sowchat.app/a.png');
   assert.equal(getSafeMediaUrl('data:audio/webm;base64,AAAA'), 'data:audio/webm;base64,AAAA');
 });
 
-test('formatDuration formats mm:ss', () => {
+test('formatDuration formats mm:ss and h:mm:ss for unlimited voice notes', () => {
   assert.equal(formatDuration(0), '0:00');
   assert.equal(formatDuration(75), '1:15');
+  assert.equal(formatDuration(3665), '1:01:05');
 });
 
 test('sortConversationsByRecent orders newest first', () => {
@@ -178,5 +187,19 @@ test('isValidHttpsVideoUrl accepts safe HTTPS video URLs and rejects insecure/ma
   assert.equal(isValidHttpsVideoUrl('javascript:alert(1)'), false);
   assert.equal(isValidHttpsVideoUrl('https://user:pass@example.com/v.mp4'), false);
   assert.equal(isValidHttpsVideoUrl('not a url'), false);
+});
+
+test('normalizeStatusClipRange extracts up to 2:00 segment from any 30-minute video', () => {
+  const seg1 = normalizeStatusClipRange(1800, 600, 120);
+  assert.deepEqual(seg1, { clipStartSec: 600, clipEndSec: 720, clipDurationSec: 120 });
+
+  const clampedLen = normalizeStatusClipRange(1800, 600, 300);
+  assert.deepEqual(clampedLen, { clipStartSec: 600, clipEndSec: 720, clipDurationSec: 120 });
+
+  const nearEnd = normalizeStatusClipRange(1800, 1750, 120);
+  assert.deepEqual(nearEnd, { clipStartSec: 1750, clipEndSec: 1800, clipDurationSec: 50 });
+
+  const shortVid = normalizeStatusClipRange(42, 0, 120);
+  assert.deepEqual(shortVid, { clipStartSec: 0, clipEndSec: 42, clipDurationSec: 42 });
 });
 

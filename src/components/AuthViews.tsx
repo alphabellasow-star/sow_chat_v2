@@ -574,7 +574,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
               <span aria-hidden="true">·</span>
               <span>Web</span>
               <span aria-hidden="true">·</span>
-              <span>© {new Date().getFullYear()} SowChat</span>
+              <span>© {new Date().getFullYear()} SowChat · Messagerie internationale</span>
             </div>
           </section>
         </main>

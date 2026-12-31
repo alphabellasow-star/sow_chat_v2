@@ -3,6 +3,7 @@ import { sendPasswordResetEmail } from 'firebase/auth';
 import {
   ArrowLeft,
   Ban,
+  BarChart3,
   Bell,
   Camera,
   Check,
@@ -21,6 +22,7 @@ import {
   Sun,
   Trash2,
   User as UserIcon,
+  Zap,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { LANGUAGE_LABELS, type Translations } from '../i18n/translations';
@@ -56,11 +58,24 @@ import {
   WALLPAPERS,
   type WallpaperId,
 } from '../utils/wallpapers';
+import {
+  aggregateDataUsage,
+  detectNetworkProfile,
+  formatDataBytes,
+  loadDataUsageStore,
+  loadTurboSettings,
+  resetDataUsage,
+  saveTurboSettings,
+  type DataUsagePeriod,
+  type SowChatTurboSettings,
+  type VideoQualityMode,
+} from '../utils/turboAndData';
 import { Avatar } from './Avatar';
 import { SowChatLogo } from './SowChatLogo';
 
 type SettingsSection =
   | 'profile'
+  | 'data'
   | 'privacy'
   | 'notifications'
   | 'wallpaper'
@@ -147,6 +162,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [wallpaperId, setWallpaperId] = useState<WallpaperId>(() => loadWallpaperPreference(currentUser.uid).id);
   const [customWallpaperUrl, setCustomWallpaperUrl] = useState<string>(() => loadWallpaperPreference(currentUser.uid).customUrl);
 
+  const [turboSettings, setTurboSettings] = useState<SowChatTurboSettings>(() =>
+    loadTurboSettings(currentUser.uid)
+  );
+  const [usagePeriod, setUsagePeriod] = useState<DataUsagePeriod>('month');
+  const [usageTick, setUsageTick] = useState(0);
+  const [networkProfile, setNetworkProfile] = useState(() => detectNetworkProfile());
+
+  const updateTurbo = (patch: Partial<SowChatTurboSettings>) => {
+    setTurboSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveTurboSettings(currentUser.uid, next);
+      return next;
+    });
+    setSavedNotice('Enregistré');
+  };
+
+  useEffect(() => {
+    const syncNet = () => setNetworkProfile(detectNetworkProfile());
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+    const conn = (navigator as Navigator & { connection?: EventTarget }).connection;
+    conn?.addEventListener?.('change', syncNet);
+    return () => {
+      window.removeEventListener('online', syncNet);
+      window.removeEventListener('offline', syncNet);
+      conn?.removeEventListener?.('change', syncNet);
+    };
+  }, []);
+
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
@@ -157,6 +201,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     if (section === 'help') {
       void getMySupportTickets(currentUser.uid).then(setMyTickets).catch(() => setMyTickets([]));
+    }
+    if (section === 'data') {
+      setUsageTick((v) => v + 1);
     }
   }, [section, currentUser.uid]);
 
@@ -313,6 +360,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const navItems: { id: SettingsSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'profile', label: t.profile, icon: UserIcon },
+    { id: 'data', label: 'Données et appels', icon: BarChart3 },
     { id: 'privacy', label: t.privacy, icon: Shield },
     { id: 'notifications', label: t.notifications, icon: Bell },
     { id: 'wallpaper', label: lang === 'en' ? 'Wallpapers' : lang === 'es' ? 'Fondos' : lang === 'pt' ? 'Fundos' : lang === 'ar' ? 'الخلفيات' : 'Fonds d’écran', icon: Palette },
@@ -598,6 +646,173 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </form>
             )}
+
+            {section === 'data' && (() => {
+              void usageTick;
+              const stats = aggregateDataUsage(loadDataUsageStore(), usagePeriod);
+              const rows = [
+                { label: 'Messages', bytes: stats.messages },
+                { label: 'Images', bytes: stats.images },
+                { label: 'Vidéos', bytes: stats.videos },
+                { label: 'Appels audio', bytes: stats.audioCalls },
+                { label: 'Appels vidéo', bytes: stats.videoCalls },
+                { label: 'Documents', bytes: stats.documents },
+              ];
+              return (
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="hidden md:flex font-display font-bold text-lg items-center gap-2">
+                      <BarChart3 className="w-5 h-5 text-blue-800 dark:text-violet-400" /> Données et appels
+                    </h2>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                        !networkProfile.online
+                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200'
+                          : 'bg-indigo-100 text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200'
+                      }`}
+                    >
+                      {networkProfile.label}
+                    </span>
+                  </div>
+
+                  <div className="space-y-3 rounded-2xl border border-indigo-100 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 p-4">
+                    <label className="flex items-start justify-between gap-4 py-1 cursor-pointer">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white">Économiseur de données</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Allège les photos envoyées et économise votre forfait pendant les appels.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={turboSettings.dataSaverMode}
+                        onChange={(e) =>
+                          updateTurbo({
+                            dataSaverMode: e.target.checked,
+                            audioEconomyMode: true,
+                            videoQualityMode: e.target.checked ? 'economy' : 'balanced',
+                          })
+                        }
+                        className="mt-1 w-4 h-4 accent-blue-800 shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-start justify-between gap-4 py-1 cursor-pointer">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white">Télécharger les médias en 4G</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Charge automatiquement les photos et vidéos sur données mobiles.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={turboSettings.autoDownloadOnMobile}
+                        onChange={(e) => updateTurbo({ autoDownloadOnMobile: e.target.checked })}
+                        className="mt-1 w-4 h-4 accent-blue-800 shrink-0"
+                      />
+                    </label>
+
+                    <div className="pt-2 border-t border-indigo-100/80 dark:border-slate-800 space-y-2">
+                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Qualité vidéo des appels
+                      </p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: 'economy' as VideoQualityMode, label: 'Éco' },
+                            { id: 'balanced' as VideoQualityMode, label: 'Normale' },
+                            { id: 'high' as VideoQualityMode, label: 'HD' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => updateTurbo({ videoQualityMode: opt.id })}
+                            className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                              turboSettings.videoQualityMode === opt.id
+                                ? 'bg-gradient-to-r from-blue-800 to-violet-700 text-white border-transparent shadow-sm'
+                                : 'border-indigo-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/50 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(
+                        [
+                          { id: 'today' as DataUsagePeriod, label: 'Aujourd’hui' },
+                          { id: 'week' as DataUsagePeriod, label: 'Semaine' },
+                          { id: 'month' as DataUsagePeriod, label: 'Ce mois' },
+                          { id: 'total' as DataUsagePeriod, label: 'Total' },
+                        ] as const
+                      ).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setUsagePeriod(p.id)}
+                          className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                            usagePeriod === p.id
+                              ? 'bg-gradient-to-r from-blue-800 to-violet-700 text-white border-transparent'
+                              : 'border-indigo-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/50 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="rounded-2xl bg-gradient-to-r from-blue-900 to-violet-800 text-white p-5 flex items-center justify-between">
+                      <div>
+                        <p className="text-xs text-indigo-100">Données utilisées</p>
+                        <p className="font-display font-extrabold text-2xl tabular-nums mt-0.5">
+                          {formatDataBytes(stats.total)}
+                        </p>
+                      </div>
+                      <Zap className="w-7 h-7 text-indigo-200 opacity-80" />
+                    </div>
+
+                    <div className="space-y-2 rounded-2xl border border-indigo-100 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 p-4">
+                      {rows.map((r) => {
+                        const pct = stats.total > 0 ? Math.min(100, Math.round((r.bytes / stats.total) * 100)) : 0;
+                        return (
+                          <div key={r.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs sm:text-sm">
+                              <span className="font-medium text-slate-800 dark:text-slate-100">{r.label}</span>
+                              <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                {formatDataBytes(r.bytes)}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-indigo-100 dark:bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-blue-800 to-violet-700 transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetDataUsage();
+                        setUsageTick((v) => v + 1);
+                        setSavedNotice('Statistiques réinitialisées');
+                      }}
+                      className="px-4 py-2.5 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Réinitialiser
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             {section === 'privacy' && (
               <div className="space-y-5">
@@ -988,6 +1203,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="text-sm text-slate-700 dark:text-slate-200 max-w-md mx-auto leading-relaxed">
                   {t.aboutDesc}
                 </p>
+                {t.creatorCredit && (
+                  <p className="text-xs font-semibold text-blue-900 dark:text-violet-300 pt-1">
+                    {t.creatorCredit}
+                  </p>
+                )}
               </div>
             )}
           </div>

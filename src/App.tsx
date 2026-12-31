@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   Bell,
@@ -48,7 +48,8 @@ import {
 } from './services/firestoreService';
 import { isRtlLanguage } from './utils/validation';
 import { applyWallpaperToDocument, loadWallpaperPreference } from './utils/wallpapers';
-import { shouldShowChatFloatingControls } from './utils/contactsAndCalls';
+import { shouldShowChatFloatingControls, loadChatPrefs } from './utils/contactsAndCalls';
+import { countUnreadConversations } from './utils/chatFeatures';
 import { resolveBackAction } from './utils/navigationHistory';
 import {
   parseNotificationDeepLink,
@@ -208,6 +209,10 @@ function SowChatApp() {
       seenNotifIdsRef.current.add(item.id);
       // Incoming calls are notified directly from subscribeCalls with Accept/Decline actions
       if (item.type === 'call') continue;
+      if (item.linkConversationId) {
+        const chatPrefs = loadChatPrefs(currentUser.uid);
+        if (chatPrefs.mutedIds.includes(item.linkConversationId)) continue;
+      }
       const viewingSameChat =
         typeof document !== 'undefined' &&
         document.visibilityState === 'visible' &&
@@ -859,6 +864,24 @@ function SowChatApp() {
     };
   }, [currentUser?.uid]);
 
+  const currentUid = currentUser?.uid || '';
+  const unreadChatsCount = useMemo(() => {
+    if (!currentUid) return 0;
+    const manualUnreadIds = loadChatPrefs(currentUid).unreadIds;
+    return countUnreadConversations(conversations, currentUid, manualUnreadIds);
+  }, [conversations, currentUid, activeConvId]);
+
+  const contactUids = useMemo(() => {
+    if (!currentUid) return [];
+    const ids = new Set<string>();
+    conversations.forEach((c) => {
+      c.participantIds.forEach((id) => {
+        if (id && id !== currentUid) ids.add(id);
+      });
+    });
+    return Array.from(ids);
+  }, [conversations, currentUid]);
+
   // 1. Splash screen
   if (!splashDone || !authReady) {
     return (
@@ -935,7 +958,7 @@ function SowChatApp() {
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }[] = [
-    { id: 'chats', label: t.chats, shortLabel: 'Chats', icon: MessageSquare },
+    { id: 'chats', label: t.chats, shortLabel: 'Chats', icon: MessageSquare, badge: unreadChatsCount },
     { id: 'statuses', label: t.statuses, shortLabel: 'Statuts', icon: CircleDashed },
     { id: 'calls', label: t.calls, shortLabel: 'Appels', icon: Phone },
     { id: 'settings', label: t.settings, shortLabel: 'Plus', icon: Settings },
@@ -1087,7 +1110,14 @@ function SowChatApp() {
 
         {view === 'statuses' && (
           <div className="w-full h-full">
-            <StatusesView t={t} lang={lang} currentUser={currentUser} usersById={usersById} isAdmin={isAdmin} />
+            <StatusesView
+              t={t}
+              lang={lang}
+              currentUser={currentUser}
+              usersById={usersById}
+              contactIds={contactUids}
+              isAdmin={isAdmin}
+            />
           </div>
         )}
 

@@ -10,7 +10,9 @@ export const MAX_GROUP_NAME_LEN = 80;
 export const MAX_GROUP_DESC_LEN = 300;
 export const MAX_STATUS_TEXT_LEN = 500;
 export const MAX_REPORT_DETAILS_LEN = 1000;
-export const MAX_ATTACHMENT_BYTES = 350 * 1024; // 350 KB inline Firestore safe ceiling
+export const MAX_INLINE_BYTES = 300 * 1024; // 300 KB fast inline Firestore threshold
+export const MAX_UPLOAD_BYTES = 80 * 1024 * 1024; // 80 MB media upload ceiling (status videos, files, unlimited voice)
+export const MAX_ATTACHMENT_BYTES = MAX_UPLOAD_BYTES;
 export const MAX_MEDIA_PREVIEW_CHARS = 540000;
 export const MAX_STATUS_VIDEO_SECONDS = 120; // 2 minutes max for status videos
 
@@ -52,6 +54,9 @@ export const ALLOWED_EXTENSIONS = new Set([
   'webm',
   'mov',
   'mp3',
+  'm4a',
+  'aac',
+  'opus',
   'ogg',
   'wav',
   'pdf',
@@ -164,18 +169,18 @@ export function validateAttachmentFile(
     return { ok: false, category: 'blocked', error: 'file_empty' };
   }
   if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) {
-    if (sizeBytes > 10 * 1024 * 1024) {
+    if (sizeBytes > MAX_UPLOAD_BYTES) {
       return { ok: false, category: 'image', error: 'file_too_large' };
     }
     return { ok: true, category: 'image' };
   }
   if (['mp4', 'webm', 'mov'].includes(ext)) {
-    if (sizeBytes > MAX_ATTACHMENT_BYTES) {
+    if (sizeBytes > MAX_UPLOAD_BYTES) {
       return { ok: false, category: 'video', error: 'file_too_large' };
     }
     return { ok: true, category: 'video' };
   }
-  if (sizeBytes > MAX_ATTACHMENT_BYTES) {
+  if (sizeBytes > MAX_UPLOAD_BYTES) {
     return { ok: false, category: 'file', error: 'file_too_large' };
   }
   return { ok: true, category: 'file' };
@@ -185,6 +190,7 @@ export function getSafeMediaUrl(url?: string): string | null {
   if (!url) return null;
   const trimmed = url.trim();
   if (
+    /^\/api\/media\/[a-f0-9-]+\.[a-z0-9]{2,5}$/i.test(trimmed) ||
     trimmed.startsWith('https://') ||
     trimmed.startsWith('http://') ||
     trimmed.startsWith('data:image/') ||
@@ -204,8 +210,12 @@ export function getSafeMediaUrl(url?: string): string | null {
 
 export function formatDuration(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds || 0));
-  const m = Math.floor(safe / 60);
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
   const s = safe % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
@@ -222,6 +232,30 @@ export function validateStatusVideoDuration(durationSec: number): {
     return { ok: false, durationSec: rounded, error: 'too_long' };
   }
   return { ok: true, durationSec: rounded };
+}
+
+export function normalizeStatusClipRange(
+  totalDurationSec: number,
+  requestedStartSec: number,
+  requestedClipDurationSec = MAX_STATUS_VIDEO_SECONDS
+): { clipStartSec: number; clipEndSec: number; clipDurationSec: number } {
+  const total = Number.isFinite(totalDurationSec) && totalDurationSec > 0 ? totalDurationSec : MAX_STATUS_VIDEO_SECONDS;
+  const minWindow = Math.min(1, total);
+  const maxStart = Math.max(0, total - minWindow);
+  const rawStart = Number.isFinite(requestedStartSec) ? requestedStartSec : 0;
+  const clipStartSec = Math.round(Math.min(Math.max(0, rawStart), maxStart) * 10) / 10;
+  const remaining = Math.max(0.1, total - clipStartSec);
+  const maxAllowed = Math.min(MAX_STATUS_VIDEO_SECONDS, remaining);
+  const rawLen = Number.isFinite(requestedClipDurationSec) && requestedClipDurationSec > 0
+    ? requestedClipDurationSec
+    : maxAllowed;
+  const clipDurationSec = Math.round(Math.min(Math.max(minWindow, rawLen), maxAllowed) * 10) / 10;
+  const clipEndSec = Math.round(Math.min(total, clipStartSec + clipDurationSec) * 10) / 10;
+  return {
+    clipStartSec,
+    clipEndSec,
+    clipDurationSec: Math.round((clipEndSec - clipStartSec) * 10) / 10,
+  };
 }
 
 export function isValidHttpsVideoUrl(rawUrl: string): boolean {

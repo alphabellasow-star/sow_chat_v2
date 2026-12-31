@@ -25,7 +25,7 @@ export default defineConfig(() => {
           name: 'SowChat — Messagerie Internationale',
           short_name: 'SowChat',
           description:
-            'Messagerie internationale rapide et sécurisée. Discussions, messages vocaux, appels audio/vidéo et statuts.',
+            'Messagerie internationale rapide, privée et sécurisée pour Android, iPhone et ordinateur. Discussions, vocaux, appels HD et statuts.',
           theme_color: '#1E3A8A',
           background_color: '#090D16',
           display: 'standalone',

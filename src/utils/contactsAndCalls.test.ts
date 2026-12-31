@@ -126,3 +126,36 @@ test('filterActiveConversations excludes empty chats with no sent messages', asy
   );
 });
 
+test('partitionPinnedAndArchived places pinned chats first and isolates archived chats', async () => {
+  const { partitionPinnedAndArchived, toggleListId } = await import('./contactsAndCalls.ts');
+  const base = {
+    type: 'direct' as const,
+    participantIds: ['me', 'u1'],
+    lastMessageText: 'Bonjour',
+    createdBy: 'me',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const c1 = { ...base, id: 'c1' };
+  const c2 = { ...base, id: 'c2' };
+  const c3 = { ...base, id: 'c3' };
+
+  const res = partitionPinnedAndArchived([c1, c2, c3], {
+    pinnedIds: ['c3'],
+    archivedIds: ['c2'],
+    mutedIds: [],
+    unreadIds: [],
+  });
+
+  assert.deepEqual(
+    res.main.map((c) => c.id),
+    ['c3', 'c1']
+  );
+  assert.deepEqual(
+    res.archived.map((c) => c.id),
+    ['c2']
+  );
+  assert.deepEqual(toggleListId(['a'], 'b'), ['a', 'b']);
+  assert.deepEqual(toggleListId(['a', 'b'], 'a'), ['b']);
+});
+
