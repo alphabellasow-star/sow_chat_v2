@@ -223,8 +223,8 @@ export function getShareableAppUrl(href?: string): string {
 export function buildWhatsAppShareUrl(appUrl: string, senderName?: string): string {
   const cleanUrl = getShareableAppUrl(appUrl) || appUrl;
   const intro = senderName?.trim()
-    ? `${senderName.trim()} vous invite sur SowChat !`
-    : 'Rejoignez-moi sur SowChat !';
+    ? `${senderName.trim()} vous invite sur NEXILYA !`
+    : 'Rejoignez-moi sur NEXILYA !';
 
   const message = [
     intro,

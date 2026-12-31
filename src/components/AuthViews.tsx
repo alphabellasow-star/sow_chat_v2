@@ -406,7 +406,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
       <div className="min-h-screen flex flex-col sow-app-bg text-slate-900 dark:text-slate-100">
         <header className="w-full border-b border-indigo-200/70 dark:border-indigo-900/50 bg-white/75 dark:bg-[#0b1124]/80 backdrop-blur-md sticky top-0 z-20">
           <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
-            <a href="#top" className="shrink-0 whitespace-nowrap" aria-label="SowChat">
+            <a href="#top" className="shrink-0 whitespace-nowrap" aria-label="NEXILYA">
               <SowChatLogo size={32} showWordmark />
             </a>
             <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -514,7 +514,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
                 <div className="relative rounded-3xl overflow-hidden bg-indigo-950 border border-indigo-200/80 dark:border-indigo-800/70 shadow-xl aspect-[4/3] lg:h-full">
                   <img
                     src={theme === 'dark' ? HERO_DARK : HERO_LIGHT}
-                    alt="SowChat — messagerie internationale"
+                    alt="NEXILYA — messagerie internationale"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
@@ -574,7 +574,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
               <span aria-hidden="true">·</span>
               <span>Web</span>
               <span aria-hidden="true">·</span>
-              <span>© {new Date().getFullYear()} SowChat · Messagerie internationale</span>
+              <span>© {new Date().getFullYear()} NEXILYA · Messagerie internationale</span>
             </div>
           </section>
         </main>
@@ -588,7 +588,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
       <div className="hidden lg:flex lg:w-[44%] relative overflow-hidden bg-slate-900 items-end">
         <img
           src={theme === 'dark' ? HERO_DARK : HERO_LIGHT}
-          alt="SowChat"
+          alt="NEXILYA"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover"
         />
@@ -597,7 +597,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
           <div className="mb-6">
             <SowChatLogo size={46} />
           </div>
-          <h1 className="font-display font-bold text-3xl leading-tight mb-3">SowChat</h1>
+          <h1 className="font-display font-bold text-3xl leading-tight mb-3">NEXILYA</h1>
           <p className="text-sm text-indigo-100 max-w-sm leading-relaxed mb-4">{t.altSlogan}</p>
         </div>
       </div>

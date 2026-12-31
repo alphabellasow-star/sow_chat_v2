@@ -22,8 +22,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'SowChat — Messagerie Internationale',
-          short_name: 'SowChat',
+          name: 'NEXILYA — Messagerie Internationale',
+          short_name: 'NEXILYA',
           description:
             'Messagerie internationale rapide, privée et sécurisée pour Android, iPhone et ordinateur. Discussions, vocaux, appels HD et statuts.',
           theme_color: '#1E3A8A',

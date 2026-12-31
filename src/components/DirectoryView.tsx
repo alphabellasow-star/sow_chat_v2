@@ -96,7 +96,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                       {u.fullName}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {u.country || 'Membre SowChat'}
+                      {u.country || 'Membre NEXILYA'}
                     </p>
                     {u.phoneVisible && u.publicPhone && (
                       <p className="text-[11px] font-mono text-slate-400 truncate">{u.publicPhone}</p>
@@ -136,7 +136,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               {selected.fullName}
             </h2>
             <p className="text-xs text-violet-700 dark:text-violet-300 mb-2">
-              {selected.country || 'Membre SowChat'}
+              {selected.country || 'Membre NEXILYA'}
             </p>
             {selected.bio && (
               <p className="text-sm text-slate-600 dark:text-slate-300 mb-3">{selected.bio}</p>

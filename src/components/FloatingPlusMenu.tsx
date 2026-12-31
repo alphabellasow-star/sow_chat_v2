@@ -98,7 +98,7 @@ export const FloatingPlusMenu: React.FC<FloatingPlusMenuProps> = ({
             setIsOpen(false);
             onOpenAiAssistant();
           }}
-          aria-label="Assistant IA Meta SowChat"
+          aria-label="Assistant IA Meta NEXILYA"
           title="Assistant IA"
           className="group relative w-12 h-12 rounded-full bg-gradient-to-tr from-sky-500 via-indigo-600 to-fuchsia-600 text-white flex items-center justify-center shadow-lg border-2 border-white/90 dark:border-slate-800 hover:scale-105 active:scale-95 transition-transform"
         >
@@ -122,7 +122,7 @@ export const FloatingPlusMenu: React.FC<FloatingPlusMenuProps> = ({
                 <Users className="w-4 h-4 text-blue-800 dark:text-violet-400 shrink-0" />
                 <div className="min-w-0">
                   <p className="truncate">Tous les contacts</p>
-                  <p className="text-[10px] text-slate-400 font-normal">Téléphone & SowChat</p>
+                  <p className="text-[10px] text-slate-400 font-normal">Téléphone & NEXILYA</p>
                 </div>
               </button>
 
@@ -175,13 +175,13 @@ export const FloatingPlusMenu: React.FC<FloatingPlusMenuProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-5 pr-1">
-              {/* Top Section: Contacts using SowChat */}
+              {/* Top Section: Contacts using NEXILYA */}
               <div>
                 <p className="text-[11px] font-semibold text-indigo-900 dark:text-indigo-300 uppercase tracking-wider mb-2">
-                  Utilisent SowChat ({sowChatContacts.length})
+                  Utilisent NEXILYA ({sowChatContacts.length})
                 </p>
                 {sowChatContacts.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-2">Aucun utilisateur SowChat trouvé.</p>
+                  <p className="text-xs text-slate-400 italic py-2">Aucun utilisateur NEXILYA trouvé.</p>
                 ) : (
                   <ul className="space-y-1.5">
                     {sowChatContacts.map((user) => (
@@ -201,7 +201,7 @@ export const FloatingPlusMenu: React.FC<FloatingPlusMenuProps> = ({
                                 {user.fullName}
                               </p>
                               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                {user.country || 'SowChat'} {user.publicPhone ? `· ${user.publicPhone}` : ''}
+                                {user.country || 'NEXILYA'} {user.publicPhone ? `· ${user.publicPhone}` : ''}
                               </p>
                             </div>
                           </div>
@@ -218,11 +218,11 @@ export const FloatingPlusMenu: React.FC<FloatingPlusMenuProps> = ({
               {/* Dividing Line */}
               <hr className="border-indigo-200 dark:border-slate-700" />
 
-              {/* Bottom Section: Phone mobile contacts not using SowChat */}
+              {/* Bottom Section: Phone mobile contacts not using NEXILYA */}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                    N’utilisent pas SowChat ({otherContacts.length})
+                    N’utilisent pas NEXILYA ({otherContacts.length})
                   </p>
                   <button
                     type="button"

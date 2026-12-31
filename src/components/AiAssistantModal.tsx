@@ -81,22 +81,22 @@ const ADMIN_QUICK_TASKS = [
   {
     label: 'Sécurité & Menaces',
     prompt:
-      "Fais un diagnostic immédiat des menaces actives sur SowChat (virus, piratage, arnaques) et donne-moi les solutions rapides numérotées pour tout stopper tout de suite.",
+      "Fais un diagnostic immédiat des menaces actives sur NEXILYA (virus, piratage, arnaques) et donne-moi les solutions rapides numérotées pour tout stopper tout de suite.",
   },
   {
     label: 'Rédiger une annonce',
     prompt:
-      "Rédige une annonce officielle courte et claire pour tous les membres SowChat concernant les nouveautés de l'application.",
+      "Rédige une annonce officielle courte et claire pour tous les membres NEXILYA concernant les nouveautés de l'application.",
   },
   {
     label: 'Règles de modération',
     prompt:
-      'Propose 5 règles simples et fermes pour modérer les groupes et protéger les membres SowChat.',
+      'Propose 5 règles simples et fermes pour modérer les groupes et protéger les membres NEXILYA.',
   },
   {
     label: 'Optimiser connexion',
     prompt:
-      "En tant qu'administrateur de SowChat, donne 3 actions concrètes pour garder l'application ultra-rapide sur faible connexion.",
+      "En tant qu'administrateur de NEXILYA, donne 3 actions concrètes pour garder l'application ultra-rapide sur faible connexion.",
   },
 ];
 
@@ -354,7 +354,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `SowChat-Meta-AI-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `NEXILYA-Meta-AI-${new Date().toISOString().slice(0, 10)}.txt`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -659,10 +659,10 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
   const handleAskSolutionsForAlert = (alert: SecurityAlertDoc) => {
     const prompt = [
-      `Alerte de sécurité SowChat (${alert.severity} / ${alert.type}) :`,
+      `Alerte de sécurité NEXILYA (${alert.severity} / ${alert.type}) :`,
       `Auteur : ${alert.actorName} (ID : ${alert.actorId})`,
       `Détail : ${alert.detail}`,
-      `Donne-moi immédiatement les solutions rapides étape par étape pour stopper ce danger (virus, piratage ou arnaque) et protéger les membres SowChat.`,
+      `Donne-moi immédiatement les solutions rapides étape par étape pour stopper ce danger (virus, piratage ou arnaque) et protéger les membres NEXILYA.`,
     ].join('\n');
     void sendPrompt(prompt);
   };
@@ -1034,8 +1034,8 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
               </div>
               <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
                 {isSuperAdmin
-                  ? `Bonjour ! Posez n'importe quelle question ou gérez vos tâches SowChat.`
-                  : `Bonjour ${currentUser.fullName} ! Posez-moi n'importe quelle question (culture, religion, études, rédaction, conseils, aide sur SowChat).`}
+                  ? `Bonjour ! Posez n'importe quelle question ou gérez vos tâches NEXILYA.`
+                  : `Bonjour ${currentUser.fullName} ! Posez-moi n'importe quelle question (culture, religion, études, rédaction, conseils, aide sur NEXILYA).`}
               </p>
             </div>
           )}
@@ -1316,7 +1316,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                   {isSuperAdmin && (
                     <div className="space-y-2">
                       <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Alertes récentes SowChat ({securityAlerts.length})
+                        Alertes récentes NEXILYA ({securityAlerts.length})
                       </p>
                       {securityAlerts.length === 0 ? (
                         <p className="text-xs text-slate-400 italic">Aucune alerte enregistrée.</p>
@@ -1393,7 +1393,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                       <BadgeCheck className="w-5 h-5 text-sky-500" />
                     </h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Assistant officiel intégré à SowChat
+                      Assistant officiel intégré à NEXILYA
                     </p>
                   </div>
                   <div className="text-start bg-slate-50 dark:bg-slate-800/70 rounded-2xl p-4 space-y-2 text-xs text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
@@ -1401,7 +1401,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                       <Info className="w-4 h-4 text-indigo-600 dark:text-sky-400" /> À propos
                     </p>
                     <p>
-                      Meta AI sur SowChat répond en temps réel à toutes vos questions tout en respectant vos règles d’économie de connexion.
+                      Meta AI sur NEXILYA répond en temps réel à toutes vos questions tout en respectant vos règles d’économie de connexion.
                     </p>
                     {isSuperAdmin && (
                       <p className="pt-1 font-semibold text-amber-600 dark:text-amber-300">
@@ -1569,7 +1569,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
               </div>
               <div className="flex-1 overflow-y-auto space-y-1.5">
                 {conversations.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-6 text-center">Aucune discussion SowChat disponible.</p>
+                  <p className="text-xs text-slate-400 py-6 text-center">Aucune discussion NEXILYA disponible.</p>
                 ) : (
                   conversations.map((conv) => {
                     const otherUid = conv.participantIds.find((id) => id !== currentUser.uid) || '';

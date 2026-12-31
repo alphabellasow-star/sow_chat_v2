@@ -736,7 +736,7 @@ export const StatusesView: React.FC<StatusesViewProps> = ({
                 </p>
                 {(isAdmin || currentUser.uid === SUPER_ADMIN_UID) && (
                   <p className="text-[11px] text-violet-700 dark:text-violet-300 font-semibold mt-0.5">
-                    Statut officiel diffusé à toute la communauté SowChat
+                    Statut officiel diffusé à toute la communauté NEXILYA
                   </p>
                 )}
               </div>

@@ -45,11 +45,11 @@ export function formatPresenceLabel(
   nowMs = Date.now()
 ): PresenceDisplay {
   if (!user) {
-    return { online: false, text: 'SowChat' };
+    return { online: false, text: 'NEXILYA' };
   }
 
   if (user.presenceHidden) {
-    return { online: false, text: user.country || 'SowChat' };
+    return { online: false, text: user.country || 'NEXILYA' };
   }
 
   if (isUserOnline(user, nowMs)) {
@@ -65,7 +65,7 @@ export function formatPresenceLabel(
 
   const lastSeen = toDate(user.lastSeenAt);
   if (!lastSeen) {
-    return { online: false, text: user.country || 'SowChat' };
+    return { online: false, text: user.country || 'NEXILYA' };
   }
 
   const locale = LOCALE_MAP[lang] || 'fr-FR';

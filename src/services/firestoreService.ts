@@ -139,7 +139,7 @@ export async function createOrEnsureUserProfile(params: {
   const existing = await getUserPublic(params.uid);
   if (existing) return existing;
 
-  const cleanFull = params.fullName.trim().slice(0, 80) || 'Utilisateur SowChat';
+  const cleanFull = params.fullName.trim().slice(0, 80) || 'Utilisateur NEXILYA';
   const parts = cleanFull.split(/\s+/);
   const firstName = (params.firstName || parts[0] || '').trim().slice(0, 50);
   const lastName = (params.lastName || parts.slice(1).join(' ') || '').trim().slice(0, 50);
@@ -470,7 +470,7 @@ export async function sendMessage(params: {
     params.type === 'voice'
       ? '🎤 Message vocal'
       : params.type === 'sticker'
-        ? `🎨 Sticker · ${params.text || 'SowChat'}`
+        ? `🎨 Sticker · ${params.text || 'NEXILYA'}`
         : params.type === 'image'
           ? params.text || '📷 Photo'
           : params.type === 'video'
@@ -659,7 +659,7 @@ export async function pinConversationMessage(
   const path = `conversations/${conversationId}`;
   const preview =
     msg.type === 'sticker'
-      ? `🎨 Sticker · ${msg.text || 'SowChat'}`
+      ? `🎨 Sticker · ${msg.text || 'NEXILYA'}`
       : msg.text?.trim() ||
         (msg.type === 'voice'
           ? '🎤 Message vocal'
@@ -1052,7 +1052,7 @@ export async function closeGroup(
     id: msgId,
     conversationId,
     senderId: closedByUid,
-    senderName: 'SowChat',
+    senderName: 'NEXILYA',
     type: 'system',
     text: `Ce groupe a été fermé par ${closedByName}.`,
     edited: false,
@@ -1241,7 +1241,7 @@ export async function createCallRecord(params: {
           userId: calleeId,
           type: 'call',
           title: label,
-          body: `${params.caller.fullName} vous appelle sur SowChat.`,
+          body: `${params.caller.fullName} vous appelle sur NEXILYA.`,
           linkConversationId: params.conversationId || '',
         }).catch(() => undefined);
       }

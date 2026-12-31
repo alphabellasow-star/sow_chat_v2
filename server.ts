@@ -370,27 +370,27 @@ function getFallbackAiResponse(text: string, isSuperAdmin: boolean): string {
   const lower = text.toLowerCase();
   if (lower.includes('menace') || lower.includes('virus') || lower.includes('piratage') || lower.includes('arnaque') || lower.includes('secu')) {
     return [
-      `**Diagnostic de Sécurité SowChat (Meta AI)**`,
+      `**Diagnostic de Sécurité NEXILYA (Meta AI)**`,
       `> ⚠️ **Alerte Active** : Aucun code malveillant ni tentative d'intrusion critique détectée dans le noyau de chiffrement.`,
       ``,
       `**Solutions Rapides Numérotées :**`,
       `1. **Vérifier l'expéditeur** : Ne cliquez jamais sur les liens externes provenant de contacts inconnus.`,
       `2. **Protéger votre compte** : Ne communiquez jamais votre code OTP ou vos mots de passe à quiconque.`,
       `3. **Bloquer et signaler** : Utilisez le menu d'administration ou le bouton de signalement pour suspendre instantanément tout acteur suspect.`,
-      `4. **Mise à jour** : Restez connecté sur la version officielle sécurisée de SowChat.`,
+      `4. **Mise à jour** : Restez connecté sur la version officielle sécurisée de NEXILYA.`,
     ].join('\n');
   }
   if (lower.includes('annonce') || lower.includes('alerte officielle') || lower.includes('diffuser')) {
     return [
       `**Message d'alerte officiel (Prêt à copier) :**`,
-      `> "⚠️ *Alerte Sécurité SowChat* : Aucune intrusion en cours, mais restez vigilants. Ne communiquez jamais votre code OTP ou vos mots de passe. L'administrateur Alpha Bella Sow ne vous demandera jamais vos identifiants."`,
+      `> "⚠️ *Alerte Sécurité NEXILYA* : Aucune intrusion en cours, mais restez vigilants. Ne communiquez jamais votre code OTP ou vos mots de passe. L'administrateur Alpha Bella Sow ne vous demandera jamais vos identifiants."`,
       ``,
       `*Vous pouvez copier ce texte et le diffuser instantanément dans toutes vos discussions ou groupes de diffusion.*`,
     ].join('\n');
   }
   if (lower.includes('salam') || lower.includes('bonjour') || lower.includes('salut') || lower.includes('paix')) {
     return [
-      `As-salam alaykoum ! Bonjour et bienvenue sur **SowChat**.`,
+      `As-salam alaykoum ! Bonjour et bienvenue sur **NEXILYA**.`,
       `Je suis **Meta AI**, votre assistant intelligent et rapide. Comment puis-je vous aider aujourd'hui ?`,
       ``,
       `- Rédaction rapide d'annonces`,
@@ -399,10 +399,10 @@ function getFallbackAiResponse(text: string, isSuperAdmin: boolean): string {
     ].join('\n');
   }
   return [
-    `**Réponse Meta AI / SowChat**`,
+    `**Réponse Meta AI / NEXILYA**`,
     `> ✨ J'ai bien reçu votre message : "${text.slice(0, 120)}..."`,
     ``,
-    `Sur SowChat, toutes vos discussions sont rapides, fluides et chiffrées. Pour toute question spécifique (sécurité, rédaction, assistance ou programmation), posez votre question et je vous guiderai instantanément.`,
+    `Sur NEXILYA, toutes vos discussions sont rapides, fluides et chiffrées. Pour toute question spécifique (sécurité, rédaction, assistance ou programmation), posez votre question et je vous guiderai instantanément.`,
   ].join('\n');
 }
 
@@ -463,24 +463,24 @@ function getFallbackAiResponse(text: string, isSuperAdmin: boolean): string {
 
     const systemInstruction = isVerifiedSuperAdmin
       ? [
-          `Tu es Meta AI / SowChat AI, l'assistant officiel ultra-rapide de SowChat.`,
-          `Tu parles à Alpha Bella Sow, créateur et administrateur unique de SowChat.`,
+          `Tu es Meta AI / NEXILYA AI, l'assistant officiel ultra-rapide de NEXILYA.`,
+          `Tu parles à Alpha Bella Sow, créateur et administrateur unique de NEXILYA.`,
           `Tu le reconnais comme administrateur : tu peux répondre à toutes ses questions générales et exécuter ses demandes d'administration (annonces officielles, règles de modération, réponses support, sécurité, améliorations produit).`,
           cyberDefenseGuide,
           rawSecContext
-            ? `Alertes de sécurité réelles actuellement actives sur SowChat :\n${rawSecContext}\nUtilise ces informations réelles si l'administrateur demande l'état de la sécurité ou des solutions pour stopper une menace.`
-            : `Aucune alerte de sécurité active signalée à cet instant sur SowChat.`,
+            ? `Alertes de sécurité réelles actuellement actives sur NEXILYA :\n${rawSecContext}\nUtilise ces informations réelles si l'administrateur demande l'état de la sécurité ou des solutions pour stopper une menace.`
+            : `Aucune alerte de sécurité active signalée à cet instant sur NEXILYA.`,
           formattingGuide,
-          `Respecte les règles de connexion légères de SowChat et réponds dans la langue demandée ou en français (${lang}).`,
+          `Respecte les règles de connexion légères de NEXILYA et réponds dans la langue demandée ou en français (${lang}).`,
         ].join(' ')
       : [
-          `Tu es Meta AI sur SowChat, un assistant rapide, intelligent, clair et précis.`,
+          `Tu es Meta AI sur NEXILYA, un assistant rapide, intelligent, clair et précis.`,
           `L'utilisateur s'appelle ${safeName}.`,
-          `Réponds correctement et clairement à toute question posée (culture générale, religion, éducation, sciences, informatique, rédaction, traduction, sécurité numérique, vie pratique, aide sur SowChat).`,
+          `Réponds correctement et clairement à toute question posée (culture générale, religion, éducation, sciences, informatique, rédaction, traduction, sécurité numérique, vie pratique, aide sur NEXILYA).`,
           cyberDefenseGuide,
           formattingGuide,
           `Ne mentionne jamais de fonctions d'administration internes.`,
-          `Respecte les règles de connexion légères de SowChat et réponds dans la langue de la question ou en français (${lang}).`,
+          `Respecte les règles de connexion légères de NEXILYA et réponds dans la langue de la question ou en français (${lang}).`,
         ].join(' ');
 
     const recentHistory = messages

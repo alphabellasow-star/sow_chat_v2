@@ -318,7 +318,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setHelpMessage('');
       const refreshed = await getMySupportTickets(currentUser.uid);
       setMyTickets(refreshed);
-      flashSaved('Message envoyé au responsable SowChat.');
+      flashSaved('Message envoyé au responsable NEXILYA.');
     } catch {
       setError('Impossible d’envoyer votre message pour le moment.');
     } finally {
@@ -540,7 +540,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       {currentUser.fullName}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {currentUser.country || 'Membre SowChat'} · Cliquez sur la photo pour la modifier
+                      {currentUser.country || 'Membre NEXILYA'} · Cliquez sur la photo pour la modifier
                     </p>
                     {privateInfo?.email && (
                       <p className="text-[11px] text-slate-400 mt-0.5 truncate">{privateInfo.email} · Privé</p>
@@ -1078,7 +1078,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {t.helpSupport}
                   </h2>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Un souci avec votre compte, un groupe ou un message ? Écrivez directement au support SowChat.
+                    Un souci avec votre compte, un groupe ou un message ? Écrivez directement au support NEXILYA.
                   </p>
                 </div>
 
@@ -1165,11 +1165,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="space-y-3 text-xs sm:text-sm">
                   <div>
                     <h3 className="font-semibold text-slate-900 dark:text-white mb-0.5">1. Respect et bonne conduite</h3>
-                    <p>SowChat est un espace de communication international fondé sur le respect mutuel. Les insultes, menaces, harcèlement, discours de haine ou contenus illégaux sont strictement interdits.</p>
+                    <p>NEXILYA est un espace de communication international fondé sur le respect mutuel. Les insultes, menaces, harcèlement, discours de haine ou contenus illégaux sont strictement interdits.</p>
                   </div>
                   <div>
                     <h3 className="font-semibold text-slate-900 dark:text-white mb-0.5">2. Lutte contre les virus, arnaques et spam</h3>
-                    <p>Tout envoi de fichier exécutable, script malveillant, virus, lien d’hameçonnage ou spam est automatiquement bloqué et signalé à l’administrateur de SowChat afin de protéger la communauté.</p>
+                    <p>Tout envoi de fichier exécutable, script malveillant, virus, lien d’hameçonnage ou spam est automatiquement bloqué et signalé à l’administrateur de NEXILYA afin de protéger la communauté.</p>
                   </div>
                   <div>
                     <h3 className="font-semibold text-slate-900 dark:text-white mb-0.5">3. Confidentialité des conversations</h3>
@@ -1185,20 +1185,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                   <div>
                     <h3 className="font-semibold text-slate-900 dark:text-white mb-0.5">6. Évolution du service</h3>
-                    <p>SowChat évolue continuellement pour améliorer la sécurité et l’expérience de ses utilisateurs dans tous les pays.</p>
+                    <p>NEXILYA évolue continuellement pour améliorer la sécurité et l’expérience de ses utilisateurs dans tous les pays.</p>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* About SowChat */}
+            {/* About NEXILYA */}
             {section === 'about' && (
               <div className="text-center py-8 space-y-4">
                 <div className="flex justify-center mb-2">
                   <SowChatLogo size={58} />
                 </div>
                 <h2 className="font-display font-extrabold text-2xl tracking-tight text-slate-950 dark:text-white">
-                  SOWCHAT
+                  NEXILYA
                 </h2>
                 <p className="text-sm text-slate-700 dark:text-slate-200 max-w-md mx-auto leading-relaxed">
                   {t.aboutDesc}

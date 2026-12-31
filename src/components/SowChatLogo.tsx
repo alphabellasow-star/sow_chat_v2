@@ -56,7 +56,7 @@ export const SowChatLogo: React.FC<SowChatLogoProps> = ({
       </svg>
       {showWordmark && (
         <span className="font-display font-bold tracking-tight text-slate-900 dark:text-white text-xl leading-none whitespace-nowrap">
-          Sow<span className="text-violet-700 dark:text-violet-400">Chat</span>
+          NEXI<span className="text-violet-700 dark:text-violet-400">LYA</span>
         </span>
       )}
     </span>

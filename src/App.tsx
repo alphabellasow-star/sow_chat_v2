@@ -222,8 +222,8 @@ function SowChatApp() {
       if (viewingSameChat) continue;
       void showAppNotification({
         type: item.type === 'group' ? 'group' : item.type === 'announcement' ? 'announcement' : 'message',
-        title: item.title || 'SowChat',
-        body: item.body || 'Nouveau message sur SowChat',
+        title: item.title || 'NEXILYA',
+        body: item.body || 'Nouveau message sur NEXILYA',
         conversationId: item.linkConversationId || undefined,
         tag: item.linkConversationId ? `sowchat-conv-${item.linkConversationId}` : `sowchat-notif-${item.id}`,
       });
@@ -362,7 +362,7 @@ function SowChatApp() {
       setLiveSecurityNotice(true);
       void showAppNotification({
         type: 'announcement',
-        title: 'Alerte Sécurité SowChat',
+        title: 'Alerte Sécurité NEXILYA',
         body: `${current} menace(s) active(s) détectée(s). Ouvrez Meta AI pour les solutions rapides.`,
         tag: 'sowchat-security-alert',
       });
@@ -429,7 +429,7 @@ function SowChatApp() {
     let active = true;
 
     const buildFallbackProfile = (user: User, meta: typeof pendingRegMeta.current): UserPublic => {
-      const fullName = meta?.fullName || user.displayName || user.email?.split('@')[0] || 'Utilisateur SowChat';
+      const fullName = meta?.fullName || user.displayName || user.email?.split('@')[0] || 'Utilisateur NEXILYA';
       const handle = fullName.toLowerCase().replace(/[^a-z0-9_.]/g, '_').slice(0, 24) || 'user';
       return {
         uid: user.uid,
@@ -458,7 +458,7 @@ function SowChatApp() {
       try {
         const profile = await createOrEnsureUserProfile({
           uid: user.uid,
-          fullName: meta?.fullName || user.displayName || 'Utilisateur SowChat',
+          fullName: meta?.fullName || user.displayName || 'Utilisateur NEXILYA',
           firstName: meta?.firstName,
           lastName: meta?.lastName,
           birthDate: meta?.birthDate,
@@ -599,11 +599,11 @@ function SowChatApp() {
           void showAppNotification({
             type: 'call',
             callId: ringingIncoming.id,
-            title: ringingIncoming.callerName || 'SowChat',
+            title: ringingIncoming.callerName || 'NEXILYA',
             body:
               ringingIncoming.type === 'video'
-                ? 'Appel vidéo entrant sur SowChat'
-                : 'Appel audio entrant sur SowChat',
+                ? 'Appel vidéo entrant sur NEXILYA'
+                : 'Appel audio entrant sur NEXILYA',
             conversationId: ringingIncoming.conversationId,
           });
         }
@@ -887,7 +887,7 @@ function SowChatApp() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center sow-app-bg text-slate-900 dark:text-white gap-4">
         <SowChatLogo size={58} />
-        <p className="font-display font-bold text-xl tracking-tight">SowChat</p>
+        <p className="font-display font-bold text-xl tracking-tight">NEXILYA</p>
       </div>
     );
   }
@@ -939,7 +939,7 @@ function SowChatApp() {
           <SowChatLogo size={44} className="mb-4" />
           <h1 className="font-display font-bold text-xl mb-2">Compte temporairement suspendu</h1>
           <p className="text-sm text-slate-600 dark:text-slate-300 mb-6">
-            Votre compte a été suspendu après examen par l’administration SowChat.
+            Votre compte a été suspendu après examen par l’administration NEXILYA.
           </p>
           <button type="button" onClick={() => void handleLogout()} className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-800 to-violet-700 text-white text-sm font-semibold">
             {t.logout}
@@ -976,7 +976,7 @@ function SowChatApp() {
           <button
             type="button"
             onClick={() => setView('chats')}
-            aria-label="SowChat"
+            aria-label="NEXILYA"
             className="rounded-xl"
           >
             <SowChatLogo size={36} />
@@ -1073,12 +1073,12 @@ function SowChatApp() {
                 <div className="w-full h-full flex flex-col items-center justify-center p-10 text-center sow-chat-canvas">
                   <img
                     src={EMPTY_CHAT_ART}
-                    alt="SowChat"
+                    alt="NEXILYA"
                     referrerPolicy="no-referrer"
                     className="w-44 h-44 rounded-3xl object-cover mb-6 border border-indigo-200/80 dark:border-indigo-800/60 shadow-lg"
                   />
                   <h2 className="font-display font-bold text-2xl text-slate-900 dark:text-white mb-5">
-                    SowChat
+                    NEXILYA
                   </h2>
                   <button
                     type="button"
@@ -1378,7 +1378,7 @@ function SowChatApp() {
           role="status"
           className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-slate-900/95 text-white text-xs font-medium shadow-2xl border border-white/10 whitespace-nowrap pointer-events-none animate-sow-in"
         >
-          Appuyez encore une fois pour quitter SowChat
+          Appuyez encore une fois pour quitter NEXILYA
         </div>
       )}
       <OfflineIndicator />

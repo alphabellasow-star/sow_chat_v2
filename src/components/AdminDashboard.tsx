@@ -63,7 +63,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ t, lang, current
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
   const [settings, setSettings] = useState<Omit<PlatformSettings, 'id' | 'updatedAt'>>({
-    appName: 'SowChat',
+    appName: 'NEXILYA',
     slogan: '',
     allowRegistrations: true,
     maintenanceMode: false,
@@ -508,7 +508,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ t, lang, current
                 required
                 value={annBody}
                 onChange={(e) => setAnnBody(e.target.value)}
-                placeholder="Message visible par tous les utilisateurs de SowChat..."
+                placeholder="Message visible par tous les utilisateurs de NEXILYA..."
                 className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-slate-700 text-sm resize-none"
               />
               <div className="flex items-center justify-between gap-3">

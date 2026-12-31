@@ -25,8 +25,8 @@ export interface BuiltNotificationConfig {
 }
 
 export function buildNotificationConfig(input: NotificationPayloadInput): BuiltNotificationConfig {
-  const safeTitle = (input.title || 'SowChat').trim().slice(0, 80);
-  const safeBody = (input.body || 'Nouveau message sur SowChat').trim().slice(0, 220);
+  const safeTitle = (input.title || 'NEXILYA').trim().slice(0, 80);
+  const safeBody = (input.body || 'Nouveau message sur NEXILYA').trim().slice(0, 220);
 
   if (input.type === 'call' && input.callId) {
     return {

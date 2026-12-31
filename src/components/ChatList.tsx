@@ -184,7 +184,7 @@ export const ChatList: React.FC<ChatListProps> = ({
     const isGroup = conv.type === 'group';
     const otherUid = conv.participantIds.find((id) => id !== currentUser.uid) || '';
     const other = usersById[otherUid];
-    const displayName = isGroup ? conv.title || 'Groupe' : other?.fullName || 'Utilisateur SowChat';
+    const displayName = isGroup ? conv.title || 'Groupe' : other?.fullName || 'Utilisateur NEXILYA';
     const displayPhoto = isGroup ? conv.photoUrl : other?.photoUrl;
     const isActive = conv.id === activeConversationId;
     const timeStr = formatMessageTime(conv.lastMessageAt || conv.updatedAt, lang);

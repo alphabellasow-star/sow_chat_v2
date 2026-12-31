@@ -572,7 +572,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const otherUid = !isGroup ? conversation.participantIds.find((id) => id !== currentUser.uid) || '' : '';
   const otherUser = liveOtherUser || (otherUid ? usersById[otherUid] : undefined);
   const isBlocked = !isGroup && Boolean(otherUid) && blockedUserIds.includes(otherUid);
-  const displayName = isGroup ? groupDoc?.name || conversation.title || 'Groupe' : otherUser?.fullName || 'Utilisateur SowChat';
+  const displayName = isGroup ? groupDoc?.name || conversation.title || 'Groupe' : otherUser?.fullName || 'Utilisateur NEXILYA';
   const displayPhoto = isGroup ? groupDoc?.photoUrl || conversation.photoUrl : otherUser?.photoUrl;
   const presence = useMemo(
     () => formatPresenceLabel(otherUser, lang, presenceNowMs),
@@ -775,8 +775,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (navigator.share) {
       try {
         await navigator.share({
-          title: `Rejoindre ${groupDoc.name} sur SowChat`,
-          text: `Rejoignez notre groupe "${groupDoc.name}" sur SowChat :`,
+          title: `Rejoindre ${groupDoc.name} sur NEXILYA`,
+          text: `Rejoignez notre groupe "${groupDoc.name}" sur NEXILYA :`,
           url: joinUrl,
         });
         return;
@@ -1335,7 +1335,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <Pin className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300 shrink-0" />
               <div className="min-w-0 flex-1">
                 <p className="text-[11px] font-semibold text-blue-900 dark:text-violet-300 truncate">
-                  Message épinglé · {conversation.pinnedMessageSender || 'SowChat'}
+                  Message épinglé · {conversation.pinnedMessageSender || 'NEXILYA'}
                 </p>
                 <p className="text-xs text-slate-700 dark:text-slate-200 truncate">
                   {conversation.pinnedMessageText}

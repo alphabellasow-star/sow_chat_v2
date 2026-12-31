@@ -404,7 +404,7 @@ export function formatReplyPreview(
   }
   if (msg.type === 'sticker') {
     const sticker = resolveStickerFromMessage(msg);
-    return `🎨 Sticker · ${sticker?.label || msg.text || 'SowChat'}`;
+    return `🎨 Sticker · ${sticker?.label || msg.text || 'NEXILYA'}`;
   }
   if (msg.type === 'image') {
     return msg.text?.trim() ? `📷 ${msg.text.trim()}` : '📷 Photo';
