@@ -364,6 +364,20 @@ export function getImageCompressionForSettings(settings: SowChatTurboSettings): 
   return { maxDimension: 640, quality: 0.72 };
 }
 
+export function shouldAutoLoadMedia(
+  settings: SowChatTurboSettings,
+  network: NetworkProfile,
+  mediaType: 'image' | 'video'
+): boolean {
+  if (!network.online) return false;
+  if (settings.dataSaverMode || settings.lowNetworkMode) return false;
+  if (network.isMeteredOrWeak) {
+    if (mediaType === 'video') return Boolean(settings.autoDownloadOnMobile);
+    return network.kind !== 'weak' || Boolean(settings.autoDownloadOnMobile);
+  }
+  return true;
+}
+
 export interface PendingOfflineMessage {
   localId: string;
   conversationId: string;

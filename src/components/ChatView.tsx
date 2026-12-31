@@ -85,13 +85,16 @@ import {
   type MentionQueryMatch,
 } from '../utils/chatFeatures';
 import {
+  detectNetworkProfile,
   enqueuePendingMessage,
   estimateStringBytes,
+  formatDataBytes,
   getImageCompressionForSettings,
   listPendingMessages,
   loadTurboSettings,
   recordDataUsage,
   removePendingMessage,
+  shouldAutoLoadMedia,
 } from '../utils/turboAndData';
 import { formatDuration, formatMessageTime, getSafeMediaUrl, validateAttachmentFile } from '../utils/validation';
 import { Avatar } from './Avatar';
@@ -309,9 +312,54 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [mentionMatch, setMentionMatch] = useState<MentionQueryMatch | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; name: string } | null>(null);
+  const [actionMsg, setActionMsg] = useState<ChatMessage | null>(null);
+  const [turboSettings, setTurboSettings] = useState(() => loadTurboSettings(currentUser.uid));
+  const [networkProfile, setNetworkProfile] = useState(() => detectNetworkProfile());
+  const [loadedMediaIds, setLoadedMediaIds] = useState<Record<string, boolean>>({});
+  const msgLongPressTimerRef = useRef<number | null>(null);
+  const msgPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const msgLongPressedRef = useRef(false);
+
   const [pendingOfflineCount, setPendingOfflineCount] = useState(
     () => listPendingMessages(currentUser.uid).filter((m) => m.conversationId === conversation.id).length
   );
+
+  const clearMsgLongPress = () => {
+    if (msgLongPressTimerRef.current !== null) {
+      window.clearTimeout(msgLongPressTimerRef.current);
+      msgLongPressTimerRef.current = null;
+    }
+    msgPressOriginRef.current = null;
+  };
+
+  const openMsgActionMenu = (msg: ChatMessage) => {
+    if (msg.deleted || msg.type === 'system') return;
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // ignore selection clearing errors
+    }
+    setReactionPickerMsgId(null);
+    setActionMsg(msg);
+  };
+
+  const handleMsgPointerDown = (msg: ChatMessage, e: React.PointerEvent) => {
+    if (msg.deleted || msg.type === 'system') return;
+    msgLongPressedRef.current = false;
+    clearMsgLongPress();
+    msgPressOriginRef.current = { x: e.clientX, y: e.clientY };
+    msgLongPressTimerRef.current = window.setTimeout(() => {
+      msgLongPressedRef.current = true;
+      openMsgActionMenu(msg);
+    }, 430);
+  };
+
+  const handleMsgPointerMove = (e: React.PointerEvent) => {
+    if (!msgPressOriginRef.current) return;
+    const dx = Math.abs(e.clientX - msgPressOriginRef.current.x);
+    const dy = Math.abs(e.clientY - msgPressOriginRef.current.y);
+    if (dx > 10 || dy > 10) clearMsgLongPress();
+  };
 
   useEffect(() => {
     setStarredIds(loadStarredMessageIds(currentUser.uid, conversation.id));
@@ -319,7 +367,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setReactionPickerMsgId(null);
     setMentionMatch(null);
     setZoomPhoto(null);
+    setActionMsg(null);
+    setTurboSettings(loadTurboSettings(currentUser.uid));
   }, [conversation.id, currentUser.uid]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onTurbo = () => setTurboSettings(loadTurboSettings(currentUser.uid));
+    const onNet = () => setNetworkProfile(detectNetworkProfile());
+    window.addEventListener('sowchat:turbo-changed', onTurbo);
+    window.addEventListener('online', onNet);
+    window.addEventListener('offline', onNet);
+    const conn = (navigator as Navigator & { connection?: EventTarget }).connection;
+    conn?.addEventListener?.('change', onNet);
+    return () => {
+      clearMsgLongPress();
+      window.removeEventListener('sowchat:turbo-changed', onTurbo);
+      window.removeEventListener('online', onNet);
+      window.removeEventListener('offline', onNet);
+      conn?.removeEventListener?.('change', onNet);
+    };
+  }, [currentUser.uid]);
 
   // Auto-flush SowChat Low Network offline message queue whenever connection returns
   useEffect(() => {
@@ -1151,7 +1219,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </span>
                   )}
                   <div
-                    className={`max-w-[82%] sm:max-w-[68%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed relative shadow-sm ${
+                    onPointerDown={(e) => handleMsgPointerDown(msg, e)}
+                    onPointerMove={handleMsgPointerMove}
+                    onPointerUp={clearMsgLongPress}
+                    onPointerCancel={clearMsgLongPress}
+                    onContextMenu={(e) => {
+                      if (msg.deleted) return;
+                      e.preventDefault();
+                      clearMsgLongPress();
+                      openMsgActionMenu(msg);
+                    }}
+                    className={`max-w-[82%] sm:max-w-[68%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed relative shadow-sm sow-no-callout touch-pan-y ${
                       msg.deleted
                         ? 'bg-slate-200/70 dark:bg-slate-800/60 text-slate-500 italic'
                         : isOwn
@@ -1176,54 +1254,130 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <span>{t.deletedMessage}</span>
                     ) : (
                       <>
-                        {msg.type === 'image' && safeMedia && (
-                          <div className="mb-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setZoomPhoto({ url: safeMedia, name: msg.mediaName || 'photo-sowchat.jpg' })
-                              }
-                              className="block rounded-xl overflow-hidden focus:outline-none"
-                              aria-label="Agrandir la photo"
-                            >
-                              <img
-                                src={safeMedia}
-                                alt={msg.mediaName || 'Photo'}
-                                referrerPolicy="no-referrer"
-                                className="rounded-xl max-h-72 object-cover cursor-zoom-in"
-                              />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadMedia(safeMedia, msg.mediaName || 'photo-sowchat.jpg')}
-                              className={`inline-flex items-center gap-1.5 text-xs mt-1.5 px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                                isOwn
-                                  ? 'bg-white/15 hover:bg-white/25 text-white'
-                                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700/60 dark:hover:bg-slate-700 text-blue-900 dark:text-violet-300'
-                              }`}
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>{t.download}</span>
-                            </button>
-                          </div>
-                        )}
-                        {msg.type === 'video' && safeMedia && (
-                          <div className="mb-1.5">
-                            <video src={safeMedia} controls className="rounded-xl max-h-64 w-full" />
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadMedia(safeMedia, msg.mediaName || 'video-sowchat.mp4')}
-                              className={`inline-flex items-center gap-1.5 text-xs mt-1.5 px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                                isOwn
-                                  ? 'bg-white/15 hover:bg-white/25 text-white'
-                                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700/60 dark:hover:bg-slate-700 text-blue-900 dark:text-violet-300'
-                              }`}
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>{t.download} vidéo</span>
-                            </button>
-                          </div>
-                        )}
+                        {msg.type === 'image' && safeMedia && (() => {
+                          const needsFetch = !safeMedia.startsWith('data:');
+                          const canShowImage =
+                            !needsFetch ||
+                            Boolean(loadedMediaIds[msg.id]) ||
+                            shouldAutoLoadMedia(turboSettings, networkProfile, 'image');
+                          if (!canShowImage) {
+                            return (
+                              <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                  setLoadedMediaIds((prev) => ({ ...prev, [msg.id]: true }));
+                                  if (msg.mediaSize) recordDataUsage('images', msg.mediaSize);
+                                }}
+                                className={`mb-1.5 w-full min-w-[200px] p-3 rounded-xl flex items-center gap-3 text-left transition-colors ${
+                                  isOwn
+                                    ? 'bg-white/15 hover:bg-white/25 text-white'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700/60 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100'
+                                }`}
+                              >
+                                <Download className="w-5 h-5 shrink-0" />
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-semibold truncate">Charger la photo</p>
+                                  <p className="text-[11px] opacity-75 font-mono tabular-nums">
+                                    {msg.mediaSize ? formatDataBytes(msg.mediaSize) : 'Mode économie'}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          }
+                          return (
+                            <div className="mb-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (msgLongPressedRef.current) return;
+                                  setZoomPhoto({ url: safeMedia, name: msg.mediaName || 'photo-sowchat.jpg' });
+                                }}
+                                className="block rounded-xl overflow-hidden focus:outline-none"
+                                aria-label="Agrandir la photo"
+                              >
+                                <img
+                                  src={safeMedia}
+                                  alt={msg.mediaName || 'Photo'}
+                                  referrerPolicy="no-referrer"
+                                  draggable={false}
+                                  className="rounded-xl max-h-72 object-cover cursor-zoom-in"
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                  if (msg.mediaSize) recordDataUsage('images', msg.mediaSize);
+                                  handleDownloadMedia(safeMedia, msg.mediaName || 'photo-sowchat.jpg');
+                                }}
+                                className={`inline-flex items-center gap-1.5 text-xs mt-1.5 px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                                  isOwn
+                                    ? 'bg-white/15 hover:bg-white/25 text-white'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700/60 dark:hover:bg-slate-700 text-blue-900 dark:text-violet-300'
+                                }`}
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>{t.download}</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
+                        {msg.type === 'video' && safeMedia && (() => {
+                          const needsFetch = !safeMedia.startsWith('data:');
+                          const canShowVideo =
+                            !needsFetch ||
+                            Boolean(loadedMediaIds[msg.id]) ||
+                            shouldAutoLoadMedia(turboSettings, networkProfile, 'video');
+                          if (!canShowVideo) {
+                            return (
+                              <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                  setLoadedMediaIds((prev) => ({ ...prev, [msg.id]: true }));
+                                  if (msg.mediaSize) recordDataUsage('videos', msg.mediaSize);
+                                }}
+                                className={`mb-1.5 w-full min-w-[215px] p-3 rounded-xl flex items-center gap-3 text-left transition-colors ${
+                                  isOwn
+                                    ? 'bg-white/15 hover:bg-white/25 text-white'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700/60 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100'
+                                }`}
+                              >
+                                <span className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${isOwn ? 'bg-white/20' : 'bg-blue-900 text-white'}`}>
+                                  <Play className="w-4 h-4 ml-0.5" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-semibold truncate">Charger la vidéo</p>
+                                  <p className="text-[11px] opacity-75 font-mono tabular-nums">
+                                    {msg.mediaSize ? formatDataBytes(msg.mediaSize) : networkProfile.label}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          }
+                          return (
+                            <div className="mb-1.5">
+                              <video src={safeMedia} controls preload="metadata" className="rounded-xl max-h-64 w-full" />
+                              <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                  if (msg.mediaSize) recordDataUsage('videos', msg.mediaSize);
+                                  handleDownloadMedia(safeMedia, msg.mediaName || 'video-sowchat.mp4');
+                                }}
+                                className={`inline-flex items-center gap-1.5 text-xs mt-1.5 px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                                  isOwn
+                                    ? 'bg-white/15 hover:bg-white/25 text-white'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700/60 dark:hover:bg-slate-700 text-blue-900 dark:text-violet-300'
+                                }`}
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>{t.download} vidéo</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                         {msg.type === 'voice' && safeMedia && (
                           <VoiceBubblePlayer
                             src={safeMedia}
@@ -2005,6 +2159,188 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
         </aside>
       )}
+
+      {/* Long-Press Message Action Sheet (prevents Android Google Search popup) */}
+      {actionMsg && (() => {
+        const isOwnAction = actionMsg.senderId === currentUser.uid;
+        const isActionStarred = starredIds.includes(actionMsg.id);
+        const isActionPinned = conversation.pinnedMessageId === actionMsg.id;
+        return (
+          <div
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-4 sow-no-callout"
+            onClick={() => setActionMsg(null)}
+          >
+            <div
+              className="w-full max-w-sm bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-slate-800 rounded-3xl p-4 shadow-2xl space-y-1.5 sow-no-callout animate-sow-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-indigo-100 dark:border-slate-800">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    {actionMsg.senderName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {actionMsg.text || actionMsg.mediaName || actionMsg.type}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActionMsg(null)}
+                  aria-label={t.close}
+                  className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-1 py-1.5 px-1">
+                {REACTION_EMOJIS.map((emoji) => {
+                  const active = (actionMsg.reactions?.[emoji] || []).includes(currentUser.uid);
+                  return (
+                    <button
+                      key={`sheet-react-${emoji}`}
+                      type="button"
+                      onClick={() => {
+                        setActionMsg(null);
+                        void toggleMessageReaction(
+                          conversation.id,
+                          actionMsg.id,
+                          emoji,
+                          currentUser.uid,
+                          actionMsg.reactions
+                        );
+                      }}
+                      className={`w-9 h-9 rounded-full text-lg flex items-center justify-center transition-transform hover:scale-110 ${
+                        active ? 'bg-indigo-100 dark:bg-violet-900/60 ring-1 ring-violet-400' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {emoji}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReplyTo(actionMsg);
+                  setActionMsg(null);
+                  window.requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+                className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+              >
+                <Reply className="w-4 h-4 text-blue-700 dark:text-violet-400" />
+                <span>{t.reply}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setForwardingMsg(actionMsg);
+                  setActionMsg(null);
+                }}
+                className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+              >
+                <Forward className="w-4 h-4 text-blue-700 dark:text-violet-400" />
+                <span>{t.forward}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setStarredIds(toggleStarredMessageId(currentUser.uid, conversation.id, actionMsg.id));
+                  setActionMsg(null);
+                }}
+                className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+              >
+                <Star className={`w-4 h-4 text-amber-500 ${isActionStarred ? 'fill-amber-500' : ''}`} />
+                <span>{isActionStarred ? 'Retirer des importants' : 'Marquer important'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (isActionPinned) void unpinConversationMessage(conversation.id);
+                  else void pinConversationMessage(conversation.id, actionMsg, currentUser.uid);
+                  setActionMsg(null);
+                }}
+                className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+              >
+                {isActionPinned ? (
+                  <PinOff className="w-4 h-4 text-violet-600 dark:text-violet-300" />
+                ) : (
+                  <Pin className="w-4 h-4 text-violet-600 dark:text-violet-300" />
+                )}
+                <span>{isActionPinned ? 'Désépingler' : 'Épingler dans la discussion'}</span>
+              </button>
+
+              {(actionMsg.text || actionMsg.mediaName) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCopy(actionMsg);
+                    setActionMsg(null);
+                  }}
+                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+                >
+                  <Copy className="w-4 h-4 text-slate-500" />
+                  <span>{t.copy}</span>
+                </button>
+              )}
+
+              {isOwnAction && actionMsg.type === 'text' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMsg(actionMsg);
+                    setText(actionMsg.text);
+                    setActionMsg(null);
+                    window.requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100"
+                >
+                  <Pencil className="w-4 h-4 text-slate-500" />
+                  <span>{t.edit}</span>
+                </button>
+              )}
+
+              {!isOwnAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onReport('message', actionMsg.id, actionMsg.senderName);
+                    setActionMsg(null);
+                  }}
+                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center gap-3 text-sm font-medium text-amber-700 dark:text-amber-300"
+                >
+                  <Flag className="w-4 h-4" />
+                  <span>{t.report}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteConfirmMsg(actionMsg);
+                  setActionMsg(null);
+                }}
+                className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center gap-3 text-sm font-semibold text-red-600 dark:text-red-400"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{t.delete}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActionMsg(null)}
+                className="w-full mt-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                {t.cancel}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Forward modal */}
       {forwardingMsg && (

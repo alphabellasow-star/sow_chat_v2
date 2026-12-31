@@ -11,6 +11,7 @@ import {
   getDayKey,
   getImageCompressionForSettings,
   shouldAutoEnableNightBoost,
+  shouldAutoLoadMedia,
   DEFAULT_TURBO_SETTINGS,
 } from './turboAndData.ts';
 
@@ -103,4 +104,16 @@ test('classifyNetworkProfile shows 4G on cellular even if effectiveType dips to 
     classifyNetworkProfile({ online: false, type: 'cellular', effectiveType: '4g' }).label,
     'Hors ligne'
   );
+});
+
+test('shouldAutoLoadMedia respects data saver, offline state, and mobile video settings', () => {
+  const wifi = classifyNetworkProfile({ online: true, type: 'wifi', effectiveType: '4g' });
+  const mobile4g = classifyNetworkProfile({ online: true, type: 'cellular', effectiveType: '4g' });
+  const offline = classifyNetworkProfile({ online: false, type: 'wifi' });
+
+  assert.equal(shouldAutoLoadMedia(DEFAULT_TURBO_SETTINGS, wifi, 'video'), true);
+  assert.equal(shouldAutoLoadMedia(DEFAULT_TURBO_SETTINGS, mobile4g, 'video'), false);
+  assert.equal(shouldAutoLoadMedia({ ...DEFAULT_TURBO_SETTINGS, autoDownloadOnMobile: true }, mobile4g, 'video'), true);
+  assert.equal(shouldAutoLoadMedia({ ...DEFAULT_TURBO_SETTINGS, dataSaverMode: true }, wifi, 'image'), false);
+  assert.equal(shouldAutoLoadMedia(DEFAULT_TURBO_SETTINGS, offline, 'image'), false);
 });
