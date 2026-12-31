@@ -144,13 +144,13 @@ export function scanTextForThreats(rawText: string): ThreatScanResult {
     ],
     hacker: [
       'Ne cliquez sur aucun lien et ne saisissez jamais votre mot de passe.',
-      'Signalez le message pour alerter l’équipe SowChat immédiatement.',
+      'Signalez le message pour alerter l’équipe NEXILYA immédiatement.',
       'Si vous avez déjà cliqué, changez votre mot de passe tout de suite.',
     ],
     scam: [
       'Ne partagez jamais un code reçu par SMS/e-mail (OTP) et n’envoyez aucun argent.',
       'Bloquez le contact et signalez le message en un clic.',
-      'Admin : suspendez l’auteur et diffusez un avertissement officiel SowChat.',
+      'Admin : suspendez l’auteur et diffusez un avertissement officiel NEXILYA.',
     ],
   };
 

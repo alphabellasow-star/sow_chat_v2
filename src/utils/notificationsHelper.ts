@@ -3,6 +3,8 @@ export interface NotificationPayloadInput {
   body: string;
   conversationId?: string;
   callId?: string;
+  iconUrl?: string;
+  imageUrl?: string;
   type: 'message' | 'group' | 'call' | 'announcement' | 'other';
   tag?: string;
 }
@@ -20,25 +22,44 @@ export interface BuiltNotificationConfig {
     renotify?: boolean;
     requireInteraction?: boolean;
     vibrate?: number[];
+    image?: string;
     actions?: NotificationActionSpec[];
   };
+}
+
+function sanitizeNotificationImageUrl(url?: string): string | undefined {
+  if (!url || typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('/')
+  ) {
+    return trimmed;
+  }
+  return undefined;
 }
 
 export function buildNotificationConfig(input: NotificationPayloadInput): BuiltNotificationConfig {
   const safeTitle = (input.title || 'NEXILYA').trim().slice(0, 80);
   const safeBody = (input.body || 'Nouveau message sur NEXILYA').trim().slice(0, 220);
+  const safeIcon = sanitizeNotificationImageUrl(input.iconUrl) || '/pwa-192x192.png';
+  const safeImage = sanitizeNotificationImageUrl(input.imageUrl);
 
   if (input.type === 'call' && input.callId) {
     return {
       title: safeTitle,
       options: {
         body: safeBody,
-        icon: '/pwa-192x192.png',
+        icon: safeIcon,
         badge: '/pwa-192x192.png',
-        tag: input.tag || `sowchat-call-${input.callId}`,
+        ...(safeImage ? { image: safeImage } : {}),
+        tag: input.tag || `nexilya-call-${input.callId}`,
         renotify: true,
         requireInteraction: true,
-        vibrate: [240, 120, 240, 120, 240],
+        vibrate: [500, 220, 500, 220, 500, 220, 500],
         data: {
           kind: 'call',
           callId: input.callId,
@@ -73,11 +94,12 @@ export function buildNotificationConfig(input: NotificationPayloadInput): BuiltN
     title: safeTitle,
     options: {
       body: safeBody,
-      icon: '/pwa-192x192.png',
+      icon: safeIcon,
       badge: '/pwa-192x192.png',
-      tag: input.tag || (input.conversationId ? `sowchat-conv-${input.conversationId}` : 'sowchat-notif'),
+      ...(safeImage ? { image: safeImage } : {}),
+      tag: input.tag || (input.conversationId ? `nexilya-conv-${input.conversationId}` : 'nexilya-notif'),
       renotify: true,
-      vibrate: [140, 70, 140],
+      vibrate: [180, 90, 180],
       data: {
         kind: input.type,
         conversationId: input.conversationId || '',

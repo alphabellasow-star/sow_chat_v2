@@ -441,13 +441,6 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
           <section className="max-w-6xl mx-auto px-6 pt-10 pb-14 lg:pt-16 lg:pb-16">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-stretch">
               <div className="lg:col-span-6 flex flex-col justify-center">
-                <h1 className="font-display font-extrabold text-4xl sm:text-5xl lg:text-[3.75rem] leading-[1.06] tracking-tight text-slate-950 dark:text-white mb-5">
-                  Sow<span className="text-violet-700 dark:text-violet-400">Chat</span>
-                </h1>
-                <p className="text-base sm:text-lg text-slate-700 dark:text-slate-300 leading-relaxed max-w-xl mb-8">
-                  {t.altSlogan}
-                </p>
-
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 mb-6">
                   <button
                     type="button"
@@ -597,8 +590,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
           <div className="mb-6">
             <SowChatLogo size={46} />
           </div>
-          <h1 className="font-display font-bold text-3xl leading-tight mb-3">NEXILYA</h1>
-          <p className="text-sm text-indigo-100 max-w-sm leading-relaxed mb-4">{t.altSlogan}</p>
+          <h1 className="font-display font-bold text-3xl leading-tight">NEXILYA</h1>
         </div>
       </div>
 

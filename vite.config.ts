@@ -21,9 +21,10 @@ export default defineConfig(() => {
           'sw-notifications.js',
         ],
         manifest: {
-          id: '/',
+          id: '/nexilya',
           name: 'NEXILYA — Messagerie Internationale',
           short_name: 'NEXILYA',
+          lang: 'fr',
           description:
             'Messagerie internationale rapide, privée et sécurisée pour Android, iPhone et ordinateur. Discussions, vocaux, appels HD et statuts.',
           theme_color: '#1E3A8A',

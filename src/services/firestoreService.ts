@@ -1463,10 +1463,25 @@ export async function updateReportStatus(reportId: string, status: ReportStatus,
 // ─── NOTIFICATIONS ──────────────────────────────────────────────────────────
 
 export function subscribeNotifications(uid: string, onData: (items: NotificationDoc[]) => void): Unsubscribe {
-  const q = query(collection(db, 'notifications'), where('userId', '==', uid), limit(50));
+  const q = query(collection(db, 'notifications'), where('userId', '==', uid), limit(200));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as NotificationDoc)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as NotificationDoc)
+        .sort((a, b) => {
+          const ta =
+            a.createdAt && typeof (a.createdAt as { toMillis?: () => number }).toMillis === 'function'
+              ? (a.createdAt as { toMillis: () => number }).toMillis()
+              : Date.parse(String(a.createdAt || 0)) || 0;
+          const tb =
+            b.createdAt && typeof (b.createdAt as { toMillis?: () => number }).toMillis === 'function'
+              ? (b.createdAt as { toMillis: () => number }).toMillis()
+              : Date.parse(String(b.createdAt || 0)) || 0;
+          return tb - ta;
+        });
+      onData(items);
+    },
     () => onData([])
   );
 }

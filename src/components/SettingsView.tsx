@@ -70,6 +70,8 @@ import {
   type SowChatTurboSettings,
   type VideoQualityMode,
 } from '../utils/turboAndData';
+import { requestNotificationPermissionSafely, showAppNotification } from '../utils/notificationsHelper';
+import { previewRingtoneOnce } from '../utils/ringtone';
 import { Avatar } from './Avatar';
 import { SowChatLogo } from './SowChatLogo';
 
@@ -148,6 +150,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [notifGrp, setNotifGrp] = useState(privateInfo?.notificationsGroups ?? true);
   const [notifCalls, setNotifCalls] = useState(privateInfo?.notificationsCalls ?? true);
   const [notifAnn, setNotifAnn] = useState(privateInfo?.notificationsAnnouncements ?? true);
+  const [notifPermission, setNotifPermission] = useState<string>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
 
   const [myReports, setMyReports] = useState<ReportDoc[]>([]);
   const [myTickets, setMyTickets] = useState<SupportTicketDoc[]>([]);
@@ -872,6 +878,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {section === 'notifications' && (
               <div className="space-y-4">
                 <h2 className="hidden md:block font-display font-bold text-lg">{t.notifications}</h2>
+
+                <div className="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-slate-800/60 border border-indigo-200/70 dark:border-slate-700/70 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Notifications du téléphone :{' '}
+                      <span className={notifPermission === 'granted' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                        {notifPermission === 'granted'
+                          ? 'Activées'
+                          : notifPermission === 'denied'
+                            ? 'Bloquées dans le navigateur'
+                            : notifPermission === 'unsupported'
+                              ? 'Non disponibles'
+                              : 'Désactivées'}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {notifPermission !== 'granted' && notifPermission !== 'unsupported' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void requestNotificationPermissionSafely().then((res) => {
+                            setNotifPermission(res);
+                            if (res === 'granted') {
+                              flashSaved('Notifications activées sur ce téléphone.');
+                            }
+                          });
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-800 to-violet-700 text-white text-xs font-semibold"
+                      >
+                        Activer les notifications
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void requestNotificationPermissionSafely().then(async (res) => {
+                          setNotifPermission(res);
+                          if (res === 'granted') {
+                            await showAppNotification({
+                              type: 'message',
+                              title: currentUser.fullName || 'NEXILYA',
+                              body: 'Test notification réussi avec votre photo !',
+                              iconUrl: currentUser.photoUrl,
+                              conversationId: '',
+                              tag: 'nexilya-test-notif',
+                            });
+                            flashSaved('Notification de test envoyée.');
+                          }
+                        });
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                    >
+                      Tester une notification
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => previewRingtoneOnce()}
+                      className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                    >
+                      Tester la sonnerie d’appel
+                    </button>
+                  </div>
+                </div>
+
                 {[
                   { label: t.notifMessages, val: notifMsg, set: setNotifMsg },
                   { label: t.notifGroups, val: notifGrp, set: setNotifGrp },

@@ -68,6 +68,7 @@ import {
   type NightModeSetting,
   type VideoQualityMode,
 } from '../utils/turboAndData';
+import { startIncomingRingtone, startOutgoingRingback } from '../utils/ringtone';
 import { Avatar } from './Avatar';
 
 interface AudioOutputOption {
@@ -546,7 +547,6 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
   const [connected, setConnected] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
-  const [permError, setPermError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
   const [localAudioLevel, setLocalAudioLevel] = useState(0);
   const [remoteAudioLevel, setRemoteAudioLevel] = useState(0);
@@ -564,11 +564,14 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
   const localVideoTrackRef = useRef<MediaStreamTrack | null>(null);
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
+  const remoteAudioTrackRef = useRef<MediaStreamTrack | null>(null);
+  const audioSenderRef = useRef<RTCRtpSender | null>(null);
   const videoSenderRef = useRef<RTCRtpSender | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const callDocRef = useRef<CallRecord>(call);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const iceRestartTimerRef = useRef<number | null>(null);
+  const iceRestartAttemptsRef = useRef(0);
   const noticeTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -678,8 +681,10 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
   const attachAudioMeter = useCallback(
     (stream: MediaStream, target: 'local' | 'remote') => {
       try {
-        const ctx = ensureAudioContext();
-        if (!ctx) return;
+        // Avoid creating or hijacking a suspended AudioContext on remote WebRTC tracks
+        // because some Android/iOS browsers silence <audio> playback when doing so.
+        const ctx = audioCtxRef.current;
+        if (!ctx || ctx.state !== 'running') return;
         const audioTracks = stream.getAudioTracks();
         if (audioTracks.length === 0) return;
         const source = ctx.createMediaStreamSource(new MediaStream([audioTracks[0]]));
@@ -693,7 +698,7 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
         // Metering is optional enhancement
       }
     },
-    [ensureAudioContext]
+    []
   );
 
   const releaseWakeLock = useCallback(() => {
@@ -735,6 +740,8 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
     }
     localAnalyserRef.current = null;
     remoteAnalyserRef.current = null;
+    remoteAudioTrackRef.current = null;
+    audioSenderRef.current = null;
     videoSenderRef.current = null;
     if (pcRef.current) {
       pcRef.current.onicecandidate = null;
@@ -882,40 +889,38 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
   );
 
   const attachLocalTracksAndHandlers = useCallback(
-    (pc: RTCPeerConnection, stream: MediaStream) => {
+    (pc: RTCPeerConnection, stream: MediaStream | null) => {
       const remote = new MediaStream();
       remoteStreamRef.current = remote;
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = remote;
-        remoteAudioRef.current.volume = 1;
-      }
       if (remoteVideoRef.current) {
         remoteVideoRef.current.srcObject = remote;
         remoteVideoRef.current.muted = true; // ALWAYS muted to prevent mobile echo/conflict
       }
 
-      const audioTracks = stream.getAudioTracks();
-      audioTracks.forEach((tr) => {
-        const sender = pc.addTrack(tr, stream);
-        // Tune Opus voice bitrate for steady cellular & Wi-Fi audio
+      const audioTracks = stream ? stream.getAudioTracks() : [];
+      if (audioTracks.length > 0 && stream) {
+        audioTracks.forEach((tr) => {
+          tr.enabled = !muted && !onHold;
+          const sender = pc.addTrack(tr, stream);
+          audioSenderRef.current = sender;
+        });
+      } else {
+        // Always negotiate audio even if local mic is temporarily unavailable so incoming voice works
         try {
-          const params = sender.getParameters();
-          if (params.encodings && params.encodings.length > 0) {
-            params.encodings[0].maxBitrate = 48_000;
-            void sender.setParameters(params).catch(() => undefined);
-          }
+          const tr = pc.addTransceiver('audio', { direction: 'recvonly' });
+          audioSenderRef.current = tr.sender;
         } catch {
-          // Ignore unsupported bitrate hint
+          // Ignore if browser rejects transceiver
         }
-      });
+      }
 
-      const videoTracks = stream.getVideoTracks();
-      if (videoTracks.length > 0) {
+      const videoTracks = stream ? stream.getVideoTracks() : [];
+      if (videoTracks.length > 0 && stream) {
         localVideoTrackRef.current = videoTracks[0];
         videoSenderRef.current = pc.addTrack(videoTracks[0], stream);
         tuneVideoSender(videoSenderRef.current);
-      } else if (isCaller) {
-        // Reserve a silent video transceiver so screen sharing and audio->video upgrade work smoothly
+      } else if (isCaller && call.type === 'video') {
+        // Reserve a video transceiver only for video calls (keeps audio calls ultra-compatible)
         try {
           const tr = pc.addTransceiver('video', { direction: 'sendrecv' });
           videoSenderRef.current = tr.sender;
@@ -924,7 +929,9 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
         }
       }
 
-      attachAudioMeter(stream, 'local');
+      if (stream) {
+        attachAudioMeter(stream, 'local');
+      }
 
       pc.ontrack = (ev) => {
         const incomingStream = ev.streams[0];
@@ -939,11 +946,24 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
         }
 
         if (ev.track.kind === 'audio') {
+          remoteAudioTrackRef.current = ev.track;
+          // Bind a fresh dedicated MediaStream directly to <audio> for iOS/Android compatibility
+          const dedicatedAudio = new MediaStream([ev.track]);
           if (remoteAudioRef.current) {
-            remoteAudioRef.current.srcObject = remote;
+            remoteAudioRef.current.srcObject = dedicatedAudio;
+            remoteAudioRef.current.autoplay = true;
+            remoteAudioRef.current.setAttribute('playsinline', 'true');
+            remoteAudioRef.current.volume = 1;
+            remoteAudioRef.current.muted = speakerMuted || onHold || peerOnHold;
             playRemoteAudio();
           }
-          attachAudioMeter(new MediaStream([ev.track]), 'remote');
+          ev.track.onunmute = () => {
+            if (remoteAudioRef.current && remoteAudioRef.current.srcObject !== dedicatedAudio) {
+              remoteAudioRef.current.srcObject = dedicatedAudio;
+            }
+            playRemoteAudio();
+          };
+          attachAudioMeter(dedicatedAudio, 'remote');
         }
 
         if (ev.track.kind === 'video') {
@@ -970,6 +990,23 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
         }
       };
 
+      const scheduleRestart = (delayMs: number) => {
+        if (iceRestartTimerRef.current !== null || iceRestartAttemptsRef.current >= 4) return;
+        iceRestartTimerRef.current = window.setTimeout(() => {
+          iceRestartTimerRef.current = null;
+          if (
+            pcRef.current === pc &&
+            pc.iceConnectionState !== 'connected' &&
+            pc.iceConnectionState !== 'completed'
+          ) {
+            iceRestartAttemptsRef.current += 1;
+            setSlowConnect(true);
+            void triggerIceRestart(false);
+            scheduleRestart(5000);
+          }
+        }, delayMs);
+      };
+
       const handleStateSync = () => {
         const st = pc.connectionState;
         const iceSt = pc.iceConnectionState;
@@ -979,6 +1016,7 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
             window.clearTimeout(iceRestartTimerRef.current);
             iceRestartTimerRef.current = null;
           }
+          iceRestartAttemptsRef.current = 0;
           setReconnecting(false);
           setSlowConnect(false);
           setConnected(true);
@@ -987,14 +1025,8 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
           return;
         }
 
-        if (iceSt === 'checking' && iceRestartTimerRef.current === null) {
-          iceRestartTimerRef.current = window.setTimeout(() => {
-            iceRestartTimerRef.current = null;
-            if (pcRef.current === pc && pc.iceConnectionState === 'checking') {
-              setSlowConnect(true);
-              void triggerIceRestart(false);
-            }
-          }, 6500);
+        if (iceSt === 'checking') {
+          scheduleRestart(4500);
           return;
         }
 
@@ -1002,17 +1034,13 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
           setReconnecting(true);
           if (st === 'failed' || iceSt === 'failed') {
             setSlowConnect(true);
-            void triggerIceRestart(false);
-          } else if (iceSt === 'disconnected' && iceRestartTimerRef.current === null) {
-            iceRestartTimerRef.current = window.setTimeout(() => {
-              iceRestartTimerRef.current = null;
-              if (
-                pcRef.current === pc &&
-                (pc.iceConnectionState === 'disconnected' || pc.connectionState === 'disconnected')
-              ) {
-                void triggerIceRestart(false);
-              }
-            }, 2500);
+            if (iceRestartAttemptsRef.current < 4) {
+              iceRestartAttemptsRef.current += 1;
+              void triggerIceRestart(false);
+              scheduleRestart(5000);
+            }
+          } else if (iceSt === 'disconnected') {
+            scheduleRestart(2000);
           }
         }
       };
@@ -1023,25 +1051,29 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
     [
       attachAudioMeter,
       call.id,
+      call.type,
       currentUser.uid,
       isCaller,
+      muted,
+      onHold,
+      peerOnHold,
       peerScreenSharing,
       playRemoteAudio,
+      speakerMuted,
       triggerIceRestart,
     ]
   );
 
   const acquireLocalMedia = useCallback(async (): Promise<MediaStream | null> => {
     if (!navigator.mediaDevices?.getUserMedia) {
-      setPermError('Micro ou caméra non disponible sur ce navigateur.');
       return null;
     }
+    // Never force sampleRate or channelCount: older/budget Android phones & Bluetooth mics
+    // reject those constraints with OverconstrainedError even when permission is granted.
     const audioConstraints: MediaTrackConstraints = {
       echoCancellation: true,
       noiseSuppression: true,
       autoGainControl: true,
-      channelCount: 1,
-      sampleRate: 48000,
     };
     const attachAndReturn = (stream: MediaStream) => {
       localStreamRef.current = stream;
@@ -1058,8 +1090,20 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
       return stream;
     };
 
+    const acquireSafeAudioOnly = async (): Promise<MediaStream | null> => {
+      try {
+        return attachAndReturn(await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false }));
+      } catch {
+        try {
+          return attachAndReturn(await navigator.mediaDevices.getUserMedia({ audio: true, video: false }));
+        } catch {
+          return null;
+        }
+      }
+    };
+
     if (call.type === 'video') {
-      // Try HD 720p@30 first, then graceful SD fallback for older phones
+      // Try HD 720p@30 first, then graceful SD fallback, then audio-only silently
       try {
         const hdStream = await navigator.mediaDevices.getUserMedia({
           audio: audioConstraints,
@@ -1074,28 +1118,13 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
           });
           return attachAndReturn(sdStream);
         } catch {
-          try {
-            const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
-            setCamOff(true);
-            return attachAndReturn(audioOnly);
-          } catch {
-            setPermError('Autorisation du microphone ou de la caméra refusée.');
-            return null;
-          }
+          setCamOff(true);
+          return await acquireSafeAudioOnly();
         }
       }
     }
 
-    try {
-      const audioStream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints,
-        video: false,
-      });
-      return attachAndReturn(audioStream);
-    } catch {
-      setPermError('Autorisation du microphone refusée.');
-      return null;
-    }
+    return await acquireSafeAudioOnly();
   }, [call.type, facingMode, nightBoost, refreshAudioOutputs]);
 
   // Call duration timer once active
@@ -1115,6 +1144,22 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
       remoteVideoRef.current.muted = true;
     }
   }, [speakerMuted, onHold, peerOnHold]);
+
+  // Auto-unlock remote audio playback on the very first touch anywhere during an active call
+  useEffect(() => {
+    if (status !== 'active') return;
+    const onFirstTouch = () => {
+      if (remoteAudioRef.current && remoteAudioRef.current.paused && remoteAudioRef.current.srcObject) {
+        unlockAudioPlayback();
+      }
+    };
+    document.addEventListener('pointerdown', onFirstTouch, { passive: true });
+    document.addEventListener('touchstart', onFirstTouch, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', onFirstTouch);
+      document.removeEventListener('touchstart', onFirstTouch);
+    };
+  }, [status, unlockAudioPlayback]);
 
   // Keep Wake Lock active during call so screen doesn't kill audio on long calls
   useEffect(() => {
@@ -1340,36 +1385,13 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
     }
   }, [hasRemoteVideo, minimized]);
 
-  // Subtle ringing tone for incoming calls
+  // Loud, clear harmonic ringtone + vibration for incoming calls, classic ringback for outgoing calls
   useEffect(() => {
-    if (isCaller || status !== 'ringing') return;
-    let ctx: AudioContext | null = null;
-    const playPulse = () => {
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
-        if (!ctx) ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = 440;
-        gain.gain.value = 0.03;
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.35);
-      } catch {
-        // Autoplay may block audio context until user gesture
-      }
-    };
-    playPulse();
-    const id = window.setInterval(playPulse, 2400);
-    return () => {
-      window.clearInterval(id);
-      if (ctx) void ctx.close().catch(() => undefined);
-    };
+    if (status !== 'ringing') return;
+    if (isCaller) {
+      return startOutgoingRingback();
+    }
+    return startIncomingRingtone();
   }, [isCaller, status]);
 
   // Real-time call document, renegotiation & ICE candidate signaling
@@ -1384,7 +1406,12 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
       setStatus(latest.status);
 
       const pc = pcRef.current;
-      if (isCaller && pc && shouldApplyRemoteSdp(latest.answerSdp, lastRemoteAnswerRef.current)) {
+      if (
+        isCaller &&
+        pc &&
+        pc.signalingState === 'have-local-offer' &&
+        shouldApplyRemoteSdp(latest.answerSdp, lastRemoteAnswerRef.current)
+      ) {
         lastRemoteAnswerRef.current = latest.answerSdp!;
         try {
           const answer = JSON.parse(latest.answerSdp!) as RTCSessionDescriptionInit;
@@ -1439,22 +1466,20 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
     playRemoteAudio,
   ]);
 
-  // Caller immediately starts media + creates WebRTC SDP offer
+  // Caller immediately starts media + fetches ICE servers in parallel + creates WebRTC SDP offer
   useEffect(() => {
     if (!isCaller) return;
     let active = true;
     const startCallerOffer = async () => {
       ensureAudioContext();
-      const stream = await acquireLocalMedia();
-      if (!active || !stream) return;
-      const { iceServers, hasTurn } = await fetchIceServers();
+      const [stream, iceData] = await Promise.all([acquireLocalMedia(), fetchIceServers()]);
       if (!active) {
-        stream.getTracks().forEach((tr) => tr.stop());
+        stream?.getTracks().forEach((tr) => tr.stop());
         return;
       }
-      setHasTurnRelay(hasTurn);
+      setHasTurnRelay(iceData.hasTurn);
       const pc = new RTCPeerConnection({
-        iceServers,
+        iceServers: iceData.iceServers,
         iceCandidatePoolSize: 10,
         bundlePolicy: 'max-bundle',
         rtcpMuxPolicy: 'require',
@@ -1464,7 +1489,7 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
       try {
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
-          offerToReceiveVideo: true,
+          offerToReceiveVideo: call.type === 'video',
         });
         const tunedOffer: RTCSessionDescriptionInit = {
           type: offer.type,
@@ -1487,13 +1512,38 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
     return () => {
       active = false;
     };
-  }, [acquireLocalMedia, attachLocalTracksAndHandlers, call.id, ensureAudioContext, isCaller]);
+  }, [acquireLocalMedia, attachLocalTracksAndHandlers, call.id, call.type, ensureAudioContext, isCaller]);
 
   const toggleMute = () => {
     unlockAudioPlayback();
+    const existingAudio = localStreamRef.current?.getAudioTracks() || [];
+    if (existingAudio.length === 0 && navigator.mediaDevices?.getUserMedia) {
+      // Silently retry attaching microphone if it was busy or unavailable at call start
+      void navigator.mediaDevices
+        .getUserMedia({ audio: true, video: false })
+        .then(async (micStream) => {
+          const track = micStream.getAudioTracks()[0];
+          if (!track) return;
+          localStreamRef.current = micStream;
+          track.enabled = true;
+          setMuted(false);
+          if (audioSenderRef.current && pcRef.current) {
+            const tr = pcRef.current.getTransceivers().find((t0) => t0.sender === audioSenderRef.current);
+            if (tr && tr.direction === 'recvonly') {
+              tr.direction = 'sendrecv';
+            }
+            await audioSenderRef.current.replaceTrack(track).catch(() => undefined);
+          } else if (pcRef.current) {
+            audioSenderRef.current = pcRef.current.addTrack(track, micStream);
+          }
+          void triggerIceRestart(false);
+        })
+        .catch(() => undefined);
+      return;
+    }
     const next = !muted;
     setMuted(next);
-    localStreamRef.current?.getAudioTracks().forEach((tr) => {
+    existingAudio.forEach((tr) => {
       tr.enabled = !next && !onHold;
     });
   };
@@ -1614,9 +1664,10 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
       if (videoSenderRef.current) {
         await videoSenderRef.current.replaceTrack(newTrack);
         tuneVideoSender(videoSenderRef.current);
-      } else if (pcRef.current && localStreamRef.current) {
-        videoSenderRef.current = pcRef.current.addTrack(newTrack, localStreamRef.current);
+      } else if (pcRef.current) {
+        videoSenderRef.current = pcRef.current.addTrack(newTrack, localStreamRef.current || videoStream);
         tuneVideoSender(videoSenderRef.current);
+        void triggerIceRestart(false);
       }
       setCamOff(false);
       void sendCallControlMessage(call.id, currentUser.uid, 'video_on');
@@ -1736,15 +1787,10 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
     unlockAudioPlayback();
     answeredRef.current = true;
     setStatus('active');
-    const stream = await acquireLocalMedia();
-    if (!stream) {
-      await updateCallRecord(call.id, { status: 'active' });
-      return;
-    }
-    const { iceServers, hasTurn } = await fetchIceServers();
-    setHasTurnRelay(hasTurn);
+    const [stream, iceData] = await Promise.all([acquireLocalMedia(), fetchIceServers()]);
+    setHasTurnRelay(iceData.hasTurn);
     const pc = new RTCPeerConnection({
-      iceServers,
+      iceServers: iceData.iceServers,
       iceCandidatePoolSize: 10,
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require',
@@ -1868,7 +1914,9 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
             fillLight ? 'ring-[22px] sm:ring-[32px] ring-inset ring-white/85' : ''
           }`}
           onClick={() => {
-            if (audioBlocked) unlockAudioPlayback();
+            if (audioBlocked || (status === 'active' && remoteAudioRef.current?.paused && remoteAudioRef.current?.srcObject)) {
+              unlockAudioPlayback();
+            }
           }}
         >
           {/* Top bar: Minimize, peer info, connection quality */}
@@ -1939,12 +1987,12 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
             </div>
           )}
 
-          {slowConnect && !connected && status === 'active' && !hasTurnRelay && (
+          {slowConnect && !connected && status === 'active' && (
             <div className="mt-2 px-3.5 py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-[11px] text-amber-100 text-center max-w-sm z-20 flex items-center justify-center gap-2">
-              <span>Connexion lente entre les deux réseaux…</span>
+              <span>{hasTurnRelay ? 'Connexion audio en cours…' : 'Connexion lente entre les deux réseaux…'}</span>
               <button
                 type="button"
-                onClick={() => void triggerIceRestart(false)}
+                onClick={() => void triggerIceRestart(true)}
                 className="px-2 py-0.5 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold shrink-0"
               >
                 Réessayer
@@ -2028,9 +2076,6 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
               </div>
             )}
 
-            {permError && (
-              <p className="text-xs text-rose-300 text-center mt-4 max-w-xs">{permError}</p>
-            )}
           </div>
 
           {/* Primary thumb-friendly mobile control bar */}

@@ -211,7 +211,7 @@ export interface Translations {
 const fr: Translations = {
   appName: 'NEXILYA',
   slogan: '',
-  altSlogan: "La communication n'a pas de frontières.",
+  altSlogan: '',
   creatorCredit: 'Messagerie internationale sécurisée · Android, iPhone & Web',
   aboutDesc: 'Messagerie rapide, privée et fiable pour rester proche de vos contacts.',
   getStarted: 'Commencer',
@@ -411,7 +411,7 @@ const fr: Translations = {
 const en: Translations = {
   ...fr,
   slogan: '',
-  altSlogan: 'Communication has no borders.',
+  altSlogan: '',
   creatorCredit: 'Secure international messaging · Android, iPhone & Web',
   aboutDesc: 'Fast, private, and reliable messaging to stay close to your contacts.',
   getStarted: 'Get started',
@@ -611,7 +611,7 @@ const en: Translations = {
 const ar: Translations = {
   ...en,
   slogan: '',
-  altSlogan: 'التواصل بلا حدود.',
+  altSlogan: '',
   creatorCredit: 'مراسلة دولية آمنة · أندرويد وآيفون والويب',
   aboutDesc: 'تطبيق مراسلة سريع وخاص وموثوق للتواصل مع جهات اتصالك.',
   getStarted: 'ابدأ الآن',
@@ -676,7 +676,7 @@ const ar: Translations = {
 const es: Translations = {
   ...en,
   slogan: '',
-  altSlogan: 'La comunicación no tiene fronteras.',
+  altSlogan: '',
   creatorCredit: 'Mensajería internacional segura · Android, iPhone y Web',
   aboutDesc: 'Mensajería rápida, privada y confiable para mantenerte cerca de tus contactos.',
   getStarted: 'Comenzar',
@@ -730,7 +730,7 @@ const es: Translations = {
 const pt: Translations = {
   ...en,
   slogan: '',
-  altSlogan: 'A comunicação não tem fronteiras.',
+  altSlogan: '',
   creatorCredit: 'Mensagens internacionais seguras · Android, iPhone e Web',
   aboutDesc: 'Mensagens rápidas, privadas e confiáveis para ficar perto dos seus contatos.',
   getStarted: 'Começar',

@@ -31,6 +31,7 @@ import {
   toggleListId,
   type ChatListPrefs,
 } from '../utils/contactsAndCalls';
+import { requestNotificationPermissionSafely } from '../utils/notificationsHelper';
 import { formatMessageTime, sortConversationsByRecent } from '../utils/validation';
 import { Avatar } from './Avatar';
 import { SowChatLogo } from './SowChatLogo';
@@ -285,6 +286,12 @@ export const ChatList: React.FC<ChatListProps> = ({
   const actionIsPinned = actionConv ? prefs.pinnedIds.includes(actionConv.id) : false;
   const actionIsArchived = actionConv ? prefs.archivedIds.includes(actionConv.id) : false;
   const actionIsMuted = actionConv ? prefs.mutedIds.includes(actionConv.id) : false;
+  const [notifPerm, setNotifPerm] = useState<string>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
+
   const actionIsUnread = actionConv
     ? isConversationUnread(actionConv, currentUser.uid, prefs.unreadIds)
     : false;
@@ -345,6 +352,28 @@ export const ChatList: React.FC<ChatListProps> = ({
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/80 border border-indigo-200/70 dark:border-slate-700/70 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-700/25 dark:focus:ring-violet-500/35"
           />
         </div>
+        {notifPerm === 'default' && !notifBannerDismissed && (
+          <div className="mt-2.5 px-3 py-2 rounded-xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200/80 dark:border-violet-800/60 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void requestNotificationPermissionSafely().then((res) => setNotifPerm(res));
+              }}
+              className="flex items-center gap-2 text-xs font-semibold text-violet-900 dark:text-violet-200 text-left min-w-0 flex-1"
+            >
+              <Bell className="w-3.5 h-3.5 shrink-0 text-violet-700 dark:text-violet-300" />
+              <span className="truncate">Activer les notifications (messages & appels)</span>
+            </button>
+            <button
+              type="button"
+              aria-label={t.close}
+              onClick={() => setNotifBannerDismissed(true)}
+              className="p-1 rounded-lg text-violet-500 hover:bg-violet-100 dark:hover:bg-violet-900/50 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Admin quick-access card (strictly visible to admin only) */}

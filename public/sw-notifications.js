@@ -1,4 +1,4 @@
-/* SowChat Service Worker notification handler (messages, quick-reply, and incoming calls) */
+/* NEXILYA Service Worker notification handler (messages, quick-reply, and incoming calls) */
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
@@ -59,11 +59,11 @@ self.addEventListener('push', (event) => {
   try {
     payload = event.data ? event.data.json() : {};
   } catch {
-    payload = { title: 'SowChat', body: event.data ? event.data.text() : 'Nouveau message sur SowChat' };
+    payload = { title: 'NEXILYA', body: event.data ? event.data.text() : 'Nouveau message sur NEXILYA' };
   }
 
-  const title = payload.title || 'SowChat';
-  const body = payload.body || 'Nouveau message sur SowChat';
+  const title = payload.title || 'NEXILYA';
+  const body = payload.body || 'Nouveau message sur NEXILYA';
   const conversationId = payload.conversationId || '';
   const callId = payload.callId || '';
   const isCall = payload.type === 'call' && Boolean(callId);
@@ -80,14 +80,27 @@ self.addEventListener('push', (event) => {
         ]
       : [{ action: 'open', title: 'Ouvrir' }];
 
+  const safeIcon =
+    typeof payload.icon === 'string' &&
+    (payload.icon.startsWith('https://') || payload.icon.startsWith('http://') || payload.icon.startsWith('data:image/') || payload.icon.startsWith('/'))
+      ? payload.icon
+      : '/pwa-192x192.png';
+  const safeImage =
+    typeof payload.image === 'string' &&
+    (payload.image.startsWith('https://') || payload.image.startsWith('http://') || payload.image.startsWith('/'))
+      ? payload.image
+      : undefined;
+
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: '/pwa-192x192.png',
+      icon: safeIcon,
       badge: '/pwa-192x192.png',
-      tag: isCall ? `sowchat-call-${callId}` : conversationId ? `sowchat-conv-${conversationId}` : 'sowchat-push',
+      ...(safeImage ? { image: safeImage } : {}),
+      tag: isCall ? `nexilya-call-${callId}` : conversationId ? `nexilya-conv-${conversationId}` : 'nexilya-push',
       renotify: true,
       requireInteraction: isCall,
+      vibrate: isCall ? [500, 220, 500, 220, 500, 220, 500] : [180, 90, 180],
       data: {
         kind: isCall ? 'call' : 'message',
         conversationId,

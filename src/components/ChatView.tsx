@@ -744,7 +744,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     try {
       const a = document.createElement('a');
       a.href = mediaUrl;
-      a.download = filename || 'fichier_sowchat';
+      a.download = filename || 'fichier_nexilya';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1535,7 +1535,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 type="button"
                                 onClick={() => {
                                   if (msgLongPressedRef.current) return;
-                                  setZoomPhoto({ url: safeMedia, name: msg.mediaName || 'photo-sowchat.jpg' });
+                                  setZoomPhoto({ url: safeMedia, name: msg.mediaName || 'photo-nexilya.jpg' });
                                 }}
                                 className="block rounded-xl overflow-hidden focus:outline-none"
                                 aria-label="Agrandir la photo"
@@ -1553,7 +1553,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 onPointerDown={(e) => e.stopPropagation()}
                                 onClick={() => {
                                   if (msg.mediaSize) recordDataUsage('images', msg.mediaSize);
-                                  handleDownloadMedia(safeMedia, msg.mediaName || 'photo-sowchat.jpg');
+                                  handleDownloadMedia(safeMedia, msg.mediaName || 'photo-nexilya.jpg');
                                 }}
                                 className={`inline-flex items-center gap-1.5 text-xs mt-1.5 px-2.5 py-1 rounded-lg font-medium transition-colors ${
                                   isOwn
@@ -1608,7 +1608,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 onPointerDown={(e) => e.stopPropagation()}
                                 onClick={() => {
                                   if (msg.mediaSize) recordDataUsage('videos', msg.mediaSize);
-                                  handleDownloadMedia(safeMedia, msg.mediaName || 'video-sowchat.mp4');
+                                  handleDownloadMedia(safeMedia, msg.mediaName || 'video-nexilya.mp4');
                                 }}
                                 className={`inline-flex items-center gap-1.5 text-xs mt-1.5 px-2.5 py-1 rounded-lg font-medium transition-colors ${
                                   isOwn
@@ -1628,7 +1628,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             durationSec={msg.durationSec}
                             isOwn={isOwn}
                             shouldIgnoreTap={() => msgLongPressedRef.current || msgSwipedRef.current}
-                            onDownload={() => handleDownloadMedia(safeMedia, msg.mediaName || 'vocal-sowchat.webm')}
+                            onDownload={() => handleDownloadMedia(safeMedia, msg.mediaName || 'vocal-nexilya.webm')}
                           />
                         )}
                         {msg.type === 'file' && (

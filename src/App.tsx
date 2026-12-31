@@ -57,6 +57,7 @@ import {
   shouldNotifyItem,
   showAppNotification,
 } from './utils/notificationsHelper';
+import { playMessageChime } from './utils/ringtone';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SowChatLogo } from './components/SowChatLogo';
 import { Avatar } from './components/Avatar';
@@ -147,12 +148,16 @@ function SowChatApp() {
   const pendingCallDeepLinkRef = useRef<{ callId: string; action: 'accept' | 'decline' } | null>(null);
   const conversationsRef = useRef<Conversation[]>([]);
   const callsRef = useRef<CallRecord[]>([]);
+  const usersByIdRef = useRef<Record<string, UserPublic>>({});
+  const convInitDoneRef = useRef(false);
+  const lastConvNotifKeyRef = useRef<Record<string, string>>({});
   const currentUserRef = useRef<UserPublic | null>(null);
   const activeConvIdRef = useRef<string | null>(null);
   const viewRef = useRef<AppView>('chats');
 
   conversationsRef.current = conversations;
   callsRef.current = calls;
+  usersByIdRef.current = usersById;
   currentUserRef.current = currentUser;
   activeConvIdRef.current = activeConvId;
   viewRef.current = view;
@@ -196,7 +201,7 @@ function SowChatApp() {
     return () => window.removeEventListener('pointerdown', askOnce);
   }, []);
 
-  // Show Service Worker notification for NEW unread messages / groups / announcements
+  // Show Service Worker notification with sender profile photo for NEW unread messages / voice notes / groups / announcements
   useEffect(() => {
     if (!currentUser) return;
     if (!notifInitDoneRef.current) {
@@ -220,15 +225,95 @@ function SowChatApp() {
         Boolean(item.linkConversationId) &&
         activeConvIdRef.current === item.linkConversationId;
       if (viewingSameChat) continue;
+
+      let iconUrl: string | undefined;
+      if (item.linkConversationId) {
+        const conv = conversationsRef.current.find((c) => c.id === item.linkConversationId);
+        if (conv) {
+          if (conv.type === 'group') {
+            iconUrl = conv.photoUrl || (conv.lastSenderId ? usersByIdRef.current[conv.lastSenderId]?.photoUrl : undefined);
+          } else {
+            const peerId = conv.participantIds.find((id) => id !== currentUser.uid) || conv.lastSenderId;
+            if (peerId) iconUrl = usersByIdRef.current[peerId]?.photoUrl;
+          }
+        }
+      }
+
+      playMessageChime();
       void showAppNotification({
         type: item.type === 'group' ? 'group' : item.type === 'announcement' ? 'announcement' : 'message',
         title: item.title || 'NEXILYA',
         body: item.body || 'Nouveau message sur NEXILYA',
         conversationId: item.linkConversationId || undefined,
-        tag: item.linkConversationId ? `sowchat-conv-${item.linkConversationId}` : `sowchat-notif-${item.id}`,
+        iconUrl,
+        tag: item.linkConversationId ? `nexilya-conv-${item.linkConversationId}` : `nexilya-notif-${item.id}`,
       });
     }
   }, [notifications, currentUser?.uid]);
+
+  // Reliable conversation-level fallback notification watcher (ensures messages & voice notes ALWAYS notify with sender photo)
+  useEffect(() => {
+    if (!currentUser) return;
+    const getConvTimeKey = (c: Conversation) => {
+      const t0 = c.lastMessageAt;
+      const ms =
+        t0 && typeof (t0 as { toMillis?: () => number }).toMillis === 'function'
+          ? (t0 as { toMillis: () => number }).toMillis()
+          : t0
+            ? Date.parse(String(t0)) || 0
+            : 0;
+      return `${ms}|${c.lastSenderId || ''}|${c.lastMessageText || ''}`;
+    };
+
+    if (!convInitDoneRef.current) {
+      conversations.forEach((c) => {
+        lastConvNotifKeyRef.current[c.id] = getConvTimeKey(c);
+      });
+      convInitDoneRef.current = true;
+      return;
+    }
+
+    const chatPrefs = loadChatPrefs(currentUser.uid);
+    for (const conv of conversations) {
+      const key = getConvTimeKey(conv);
+      const prevKey = lastConvNotifKeyRef.current[conv.id];
+      lastConvNotifKeyRef.current[conv.id] = key;
+      if (key === prevKey || !conv.lastMessageText) continue;
+      if (!conv.lastSenderId || conv.lastSenderId === currentUser.uid) continue;
+      if (chatPrefs.mutedIds.includes(conv.id)) continue;
+
+      const viewingSameChat =
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        viewRef.current === 'chats' &&
+        activeConvIdRef.current === conv.id;
+      if (viewingSameChat) continue;
+
+      const sender = usersByIdRef.current[conv.lastSenderId];
+      const title =
+        conv.type === 'group'
+          ? conv.title || 'Groupe NEXILYA'
+          : sender?.fullName || conv.title || 'NEXILYA';
+      const body =
+        conv.type === 'group' && sender?.fullName
+          ? `${sender.fullName} : ${conv.lastMessageText}`
+          : conv.lastMessageText;
+      const iconUrl =
+        conv.type === 'group'
+          ? conv.photoUrl || sender?.photoUrl
+          : sender?.photoUrl || conv.photoUrl;
+
+      playMessageChime();
+      void showAppNotification({
+        type: conv.type === 'group' ? 'group' : 'message',
+        title,
+        body,
+        conversationId: conv.id,
+        iconUrl,
+        tag: `nexilya-conv-${conv.id}`,
+      });
+    }
+  }, [conversations, currentUser?.uid]);
 
   // Listen to notification clicks, inline quick-reply, call actions, and URL deep-links
   useEffect(() => {
@@ -565,8 +650,10 @@ function SowChatApp() {
     if (!currentUser) return;
     const uid = currentUser.uid;
     notifInitDoneRef.current = false;
+    convInitDoneRef.current = false;
     callInitDoneRef.current = false;
     seenNotifIdsRef.current.clear();
+    lastConvNotifKeyRef.current = {};
     seenCallIdsRef.current.clear();
     const u1 = subscribeConversations(uid, setConversations);
     const u2 = subscribeCalls(uid, (list) => {
@@ -605,6 +692,7 @@ function SowChatApp() {
                 ? 'Appel vidéo entrant sur NEXILYA'
                 : 'Appel audio entrant sur NEXILYA',
             conversationId: ringingIncoming.conversationId,
+            iconUrl: ringingIncoming.callerPhoto || usersByIdRef.current[ringingIncoming.callerId]?.photoUrl,
           });
         }
       }

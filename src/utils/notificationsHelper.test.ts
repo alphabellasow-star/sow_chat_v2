@@ -50,3 +50,22 @@ test('parseNotificationDeepLink extracts conversation, call action, and inline r
   assert.equal(callLink.callId, 'c_9');
   assert.equal(callLink.callAction, 'accept');
 });
+
+test('buildNotificationConfig displays safe sender profile photo and falls back cleanly on unsafe URLs', () => {
+  const withPhoto = buildNotificationConfig({
+    title: 'Maman',
+    body: '🎤 Message vocal',
+    conversationId: 'dm_me_mom',
+    iconUrl: 'https://example.com/mom.jpg',
+    type: 'message',
+  });
+  assert.equal(withPhoto.options.icon, 'https://example.com/mom.jpg');
+
+  const withUnsafe = buildNotificationConfig({
+    title: 'Inconnu',
+    body: 'Salut',
+    iconUrl: 'javascript:alert(1)',
+    type: 'message',
+  });
+  assert.equal(withUnsafe.options.icon, '/pwa-192x192.png');
+});

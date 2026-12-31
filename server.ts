@@ -89,9 +89,13 @@ type IceServer = {
 const DEFAULT_STUN_SERVERS: IceServer[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:global.stun.twilio.com:3478' },
+  { urls: 'stun:stun.relay.metered.ca:80' },
   { urls: 'stun:stun.qq.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun3.l.google.com:19302' },
+  { urls: 'stun:stun4.l.google.com:19302' },
 ];
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -130,7 +134,7 @@ async function resolveTurnIceServers(): Promise<{ iceServers: IceServer[]; hasTu
         const raw = json.iceServers;
         const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
         if (list.length > 0) {
-          return { iceServers: [...DEFAULT_STUN_SERVERS, ...list], hasTurn: true };
+          return { iceServers: [...list, ...DEFAULT_STUN_SERVERS], hasTurn: true };
         }
       }
     } catch {
@@ -150,7 +154,7 @@ async function resolveTurnIceServers(): Promise<{ iceServers: IceServer[]; hasTu
       if (resp.ok) {
         const list = (await resp.json()) as IceServer[];
         if (Array.isArray(list) && list.length > 0) {
-          return { iceServers: [...DEFAULT_STUN_SERVERS, ...list], hasTurn: true };
+          return { iceServers: [...list, ...DEFAULT_STUN_SERVERS], hasTurn: true };
         }
       }
     } catch {
@@ -171,7 +175,7 @@ async function resolveTurnIceServers(): Promise<{ iceServers: IceServer[]; hasTu
       const entry: IceServer = { urls };
       if (turnUser) entry.username = turnUser;
       if (turnCred) entry.credential = turnCred;
-      return { iceServers: [...DEFAULT_STUN_SERVERS, entry], hasTurn: true };
+      return { iceServers: [entry, ...DEFAULT_STUN_SERVERS], hasTurn: true };
     }
   }
 
