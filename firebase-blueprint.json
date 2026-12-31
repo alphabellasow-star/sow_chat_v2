@@ -1,0 +1,425 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public user profile visible in international search without exposing private email or hidden phone.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "firstName": { "type": "string", "maxLength": 50 },
+        "lastName": { "type": "string", "maxLength": 50 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_.]+$" },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_.]+$" },
+        "bio": { "type": "string", "maxLength": 240 },
+        "country": { "type": "string", "maxLength": 64 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "photoUrl": { "type": "string", "maxLength": 160000 },
+        "phoneVisible": { "type": "boolean" },
+        "publicPhone": { "type": "string", "maxLength": 24 },
+        "isVerified": { "type": "boolean" },
+        "isSuspended": { "type": "boolean" },
+        "deletionRequested": { "type": "boolean" },
+        "language": { "type": "string", "enum": ["fr", "en", "ar", "es", "pt"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "isOnline": { "type": "boolean" },
+        "presenceHidden": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "username", "usernameLower", "phoneVisible", "isVerified", "isSuspended", "language", "theme", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Strictly isolated PII and personal security settings accessible only by the owner or verified super-admin metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "birthDate": { "type": "string", "maxLength": 20 },
+        "emailVerified": { "type": "boolean" },
+        "phoneVerified": { "type": "boolean" },
+        "notificationsMessages": { "type": "boolean" },
+        "notificationsGroups": { "type": "boolean" },
+        "notificationsCalls": { "type": "boolean" },
+        "notificationsAnnouncements": { "type": "boolean" },
+        "statusVisibility": { "type": "string", "enum": ["everyone", "contacts", "nobody"] },
+        "showReadReceipts": { "type": "boolean" },
+        "showOnlineStatus": { "type": "boolean" },
+        "blockedUserIds": { "type": "array", "description": "Bounded list of blocked UIDs (max 100)." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Unique lowercase username reservation document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1-to-1 or group conversation summary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["direct", "group"] },
+        "participantIds": { "type": "array", "description": "Bounded member UIDs (max 50)." },
+        "groupId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 160000 },
+        "closed": { "type": "boolean" },
+        "lastMessageText": { "type": "string", "maxLength": 240 },
+        "lastMessageType": { "type": "string", "enum": ["text", "voice", "image", "video", "file", "system"] },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "participantIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message stored inside a conversation subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["text", "voice", "image", "video", "file", "system"] },
+        "text": { "type": "string", "maxLength": 4000 },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToText": { "type": "string", "maxLength": 200 },
+        "replyToSender": { "type": "string", "maxLength": 80 },
+        "forwardedFrom": { "type": "string", "maxLength": 80 },
+        "mediaUrl": { "type": "string", "maxLength": 550000 },
+        "mediaName": { "type": "string", "maxLength": 160 },
+        "mediaMime": { "type": "string", "maxLength": 120 },
+        "mediaSize": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "edited": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "readBy": { "type": "array", "description": "Bounded UID list (max 50)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "senderId", "senderName", "type", "text", "edited", "deleted", "readBy", "createdAt", "updatedAt"]
+    },
+    "TypingState": {
+      "title": "TypingState",
+      "description": "Live typing indicator for a user inside a conversation.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "isTyping": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "isTyping", "updatedAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Group discussion metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "photoUrl": { "type": "string", "maxLength": 160000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminOnlySend": { "type": "boolean" },
+        "closed": { "type": "boolean" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "name", "createdBy", "adminOnlySend", "memberCount", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Relational membership document keyed by {groupId}_{uid}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "uid", "role", "joinedAt"]
+    },
+    "StatusPost": {
+      "title": "StatusPost",
+      "description": "24-hour status update (text, photo, or video).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "authorUsername": { "type": "string", "maxLength": 32 },
+        "authorPhoto": { "type": "string", "maxLength": 160000 },
+        "type": { "type": "string", "enum": ["text", "image", "video"] },
+        "content": { "type": "string", "maxLength": 500 },
+        "bgGradient": { "type": "string", "maxLength": 80 },
+        "mediaUrl": { "type": "string", "maxLength": 550000 },
+        "visibility": { "type": "string", "enum": ["everyone", "contacts", "nobody"] },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "viewCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "type", "visibility", "expiresAt", "viewCount", "createdAt"]
+    },
+    "StatusView": {
+      "title": "StatusView",
+      "description": "Viewer record for a status post.",
+      "type": "object",
+      "properties": {
+        "viewerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "viewerName": { "type": "string", "maxLength": 80 },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["viewerId", "viewerName", "viewedAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "WebRTC call signaling record and call history entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerName": { "type": "string", "maxLength": 80 },
+        "callerPhoto": { "type": "string", "maxLength": 160000 },
+        "calleeIds": { "type": "array", "description": "Bounded participant UIDs (max 12)." },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["audio", "video"] },
+        "isGroup": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ringing", "active", "ended", "declined", "missed"] },
+        "offerSdp": { "type": "string", "maxLength": 20000 },
+        "answerSdp": { "type": "string", "maxLength": 20000 },
+        "durationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "callerId", "callerName", "calleeIds", "type", "isGroup", "status", "durationSec", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Abuse/content report routed to the SowChat admin console.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterName": { "type": "string", "maxLength": 80 },
+        "targetType": { "type": "string", "enum": ["user", "message", "group", "content"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved", "dismissed"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "reporterName", "targetType", "targetId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["message", "group", "call", "invite", "mention", "announcement"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 300 },
+        "linkConversationId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "title", "body", "read", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Official SowChat platform announcement managed by Alpha Bella Sow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "priority": { "type": "string", "enum": ["normal", "important"] },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "priority", "authorId", "authorName", "published", "createdAt", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Server-protected administrator role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["super_admin", "moderator"] },
+        "assignedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "assignedBy", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform metadata editable only by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "appName": { "type": "string", "maxLength": 80 },
+        "slogan": { "type": "string", "maxLength": 160 },
+        "allowRegistrations": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "supportEmail": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "appName", "slogan", "allowRegistrations", "maintenanceMode", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Direct help message sent by a user to the SowChat administrator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "userCountry": { "type": "string", "maxLength": 64 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "answered", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "SecurityAlert": {
+      "title": "SecurityAlert",
+      "description": "Threat, blocked malware upload, or suspicious login alert visible only to administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["blocked_file", "auth_bruteforce", "suspicious_activity"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 80 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "status": { "type": "string", "enum": ["new", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "severity", "actorId", "actorName", "detail", "status", "createdAt"]
+    },
+    "AiMessage": {
+      "title": "AiMessage",
+      "description": "Persistent Meta AI / SowChat AI conversation message owned by a user until deleted.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sender": { "type": "string", "enum": ["user", "ai"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "seq": { "type": "number" },
+        "favorite": { "type": "boolean" },
+        "feedback": { "type": "string", "enum": ["", "up", "down"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sender", "text", "seq", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public user profiles searchable by username or public phone."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Isolated PII (email, private phone, blocked list, privacy preferences)."
+    },
+    "/users/{userId}/ai_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AiMessage" },
+      "description": "Persistent Meta AI / SowChat AI conversation history owned by the user."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Unique username reservations."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Direct and group conversation summaries."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages belonging strictly to parent conversation participants."
+    },
+    "/conversations/{conversationId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/TypingState" },
+      "description": "Live typing indicators."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Group definitions."
+    },
+    "/group_members/{membershipId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Flat group membership table keyed by {groupId}_{uid}."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusPost" },
+      "description": "24-hour status posts."
+    },
+    "/statuses/{statusId}/views/{viewerId}": {
+      "schema": { "$ref": "#/entities/StatusView" },
+      "description": "Status viewer records."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "WebRTC call signaling and history."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Abuse reports routed to administrators."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User notification feed."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Official announcements published by Alpha Bella Sow."
+    },
+    "/admin_roles/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Privileged administrator role registry."
+    },
+    "/platform_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global platform configuration."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Direct support messages routed between users and Alpha Bella Sow."
+    },
+    "/security_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SecurityAlert" },
+      "description": "Security and virus/malware threat alerts accessible exclusively to administrators."
+    }
+  }
+}

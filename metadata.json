@@ -1,0 +1,6 @@
+{
+  "name": "SowChat",
+  "description": "SowChat — Application de messagerie internationale créée par Alpha Bella Sow.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
